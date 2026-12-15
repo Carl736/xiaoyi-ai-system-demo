@@ -5,6 +5,7 @@ from pathlib import Path #面向对象的路径操作
 from typing import Dict, List, Optional#类型注解，Dict表示字典，List表示列表，Optional表示可选类型
 # 项目根目录锚定：从文件位置反推，不依赖进程启动时的工作目录
 # __file__ = app/vectorstore/faiss_db.py，parent 上三级 = 项目根目录
+from app.config import settings
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -51,6 +52,86 @@ class FAISSVectorStore:
         #这样FAISS就支持自定义ID了
         index=faiss.IndexIDMap(base_index)
         return index
+
+    # 如果当前索引是 IVF，设置每次搜索要查看多少个分区；Flat 索引不做处理。
+    def _apply_ivf_nprobe(self):
+        ivf_index=faiss.try_extract_index_ivf(self.index)
+
+        if ivf_index is None:
+            return
+        #取出配置里预设的分区数量
+        configured_nprobe=settings.settings.faiss_ivf_nprobe
+        ivf_index.nprobe=max(
+            1,
+            min(configured_nprobe,ivf_index.nlist),#实际分区和预计分区取最小
+        )
+    def build_ivf_candidate(
+            self,
+            embeddings,
+            metadata:List[Dict],
+            nlist:int,
+            min_vectors:int,
+    ):
+        """从一批现有向量和元数据构建独立的IVF候选索引"""
+        if len(embeddings) != len(metadata):
+            raise ValueError("embeddings和metadata数量不一致")
+
+        if len(embeddings)<min_vectors:
+            raise ValueError(
+                f"向量数量不足，至少需要{min_vectors}个"
+                f"当前只有{len(embeddings)}个"
+            )
+
+        if nlist <=0 or nlist>len(embeddings):
+            raise ValueError("nlist 向量簇必须大于0 且不能超过向量数量")
+
+        for item in metadata:
+            if "chunk_id" not in item:
+                raise ValueError("metadata 中缺少 chunk_id")
+
+        chunk_ids = [int(item["chunk_id"]) for item in metadata]
+        if len(set(chunk_ids)) != len(chunk_ids):
+            raise ValueError("metadata 中存在重复的 chunk_id")
+
+        vectors=self._prepare_vectors(embeddings)
+        ids = np.asarray(
+            chunk_ids,
+            dtype=np.int64,
+        )#取出metadata中的chunk_id做成数组
+
+        if self.use_cosine:
+            metric=faiss.METRIC_INNER_PRODUCT#告诉IVF向量之间按内积比较
+            quantizer=faiss.IndexFlatIP(self.dimension)#IndexFlatIP会用内积寻找最近的分区中心
+        else:
+            metric=faiss.METRIC_L2#告诉IVF按欧氏距离比较
+            quantizer=faiss.IndexFlatL2(self.dimension)#按欧氏距离寻找最近的分区中心
+
+        #创建一个IndexIVFFlat对象，放进变量inv_index,
+        ivf_index=faiss.IndexIVFFlat(
+            quantizer,#刚选择的分拣器
+            self.dimension,#向量维度
+            nlist,#IVF要建立多少的分区
+            metric,#比较向量的规则
+        )
+
+        #用向量训练这些分区
+        #把vectors交给ivf，让他根据这些向量中心分区学习
+        #训练后，IVF学到了怎样把向量空间分成nlist个区域
+        ivf_index.train(vectors)
+
+        #创建一个新的FAISSVectorStore实例，暂时叫做candidate
+        candidate=FAISSVectorStore(
+            dimension=self.dimension,
+            use_cosine=self.use_cosine,
+        )
+        #IndexMap是在IVF外面包的一层id映射，让FAISS可以把你自己的chunk和向量关联起来
+        candidate.index=faiss.IndexIDMap(ivf_index)
+        #把教材向量和chunk_id一起加入索引
+        candidate.index.add_with_ids(vectors,ids)
+        #保存每条向量对应的文字和其他信息
+        candidate.metadata=[dict(item) for item in metadata]
+        candidate._apply_ivf_nprobe()
+        return candidate
 
     #向量预准备，前面有下划线说明是内部方法不对外访问
     def _prepare_vectors(
@@ -365,9 +446,8 @@ class FAISSVectorStore:
 
         # 加载 FAISS
         #它打开硬盘上的 .faiss 文件，把里面那一大串 0.12, -0.34... 的二进制数据，重新解压成 C++ 内存对象，赋值给 self.index。1
-        self.index = faiss.read_index(
-            str(faiss_path)
-        )
+        self.index = faiss.read_index(str(faiss_path))
+        self._apply_ivf_nprobe()
 
         # 加载 metadata
         with open(

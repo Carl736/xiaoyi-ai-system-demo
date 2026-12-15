@@ -5,7 +5,7 @@ from app.vectorstore.faiss_db import vector_store
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.service.document_service import get_user_documents_by_document_ids
 from app.vectorstore.BM25_db import bm25_store,rrf_fuse
-
+from app.vectorstore.reranker import rerank_candidates
 SIMILARITY_THRESHOLD=0.25
 
 async def textbook_search(
@@ -54,9 +54,11 @@ async def textbook_search(
     query_vector=get_embedding(question)
 
     #2.FAISS检索
+    candidate_k=max(10,top_k)
+
     docs=vector_store.search(
         query_vector=query_vector,
-        top_k=top_k,
+        top_k=candidate_k,
         user_id=user_id,
         document_ids=document_ids,
         threshold=threshold,
@@ -66,20 +68,28 @@ async def textbook_search(
         question=question,
         user_id=user_id,
         document_ids=document_ids,
-        top_k=top_k
+        top_k=candidate_k
     )
     #3没找到
     if not docs and not bm25_docs:
         return []
-
+    #RRF把两路结果合并，最多保留candidate_k个候选
     fused_docs=rrf_fuse(
         vector_results=docs,
         bm25_results=bm25_docs,
-        top_k=top_k
+        top_k=candidate_k,
+    )
+
+    #CrossEncoder对“问题-候选文本”重新打分，最后只给Agent top k条
+
+    reranked_docs=await rerank_candidates(
+        question=question,
+        candidates=fused_docs,
+        top_k=top_k,
     )
 
     results=[]
-    for doc in fused_docs:
+    for doc in reranked_docs:
         results.append({
             "chunk_id": doc.get("chunk_id"),
             "text": doc["text"],
@@ -87,6 +97,7 @@ async def textbook_search(
             "source": doc.get("source"),
             "document_id": doc.get("document_id"),
             "score": doc.get("rrf_score"),
+            "rerank_score":doc.get("rerank_score")
         })
 
     return results

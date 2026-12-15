@@ -1,3 +1,5 @@
+from app.config.settings import settings
+
 from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     AsyncSession,
@@ -7,12 +9,13 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 # 数据库地址
-ASYNC_DATABASE_URL = "postgresql+asyncpg://postgres:xiaoyi@localhost:5432/xiaoyi_ai"
-
+ASYNC_DATABASE_URL = settings.database_url
+if not ASYNC_DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not configured")
 # 创建数据库引擎
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
-    echo=True,
+    echo=False,
     pool_size=10,
     max_overflow=20
 )

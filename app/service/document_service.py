@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-
+from app.config import settings
 from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -223,7 +223,7 @@ async def soft_delete_document(
 
         #5.保存FAISS
         vector_store.save(
-            "data/vectors/faiss_index"
+            settings.settings.faiss_index_base
         )
 
     #6.PostgreSql软删除

@@ -93,6 +93,8 @@ TOOLS = [
 #arguments:模型为这个工具生成的参数字典
 def validate_tool_arguments(tool_name, arguments):
     matched_tool=None
+
+    #找到工具的定义
     for tool in TOOLS:
         if tool_name==tool["function"]["name"]:
             matched_tool=tool
@@ -101,10 +103,14 @@ def validate_tool_arguments(tool_name, arguments):
         raise ValueError(
             f"未知工具：{tool_name}"
         )
+
+    #工具必须是字典
     if not isinstance(arguments,dict):
         raise ValueError(
             f"工具参数必须是JSON对象"
         )
+
+    #看缺不缺参数
     parameters=matched_tool["function"]["parameters"]
     required=parameters.get("required",[])
     for require in required:
@@ -112,6 +118,8 @@ def validate_tool_arguments(tool_name, arguments):
             raise ValueError(
                 f"{tool_name} 缺少必填参数 {require}"
             )
+
+    #不允许模型偷偷添加没声明的参数
     properties=parameters.get("properties",{})
     type_mapping = {
         "string": str,

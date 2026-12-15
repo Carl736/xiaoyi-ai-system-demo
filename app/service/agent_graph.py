@@ -19,6 +19,7 @@ import logging
 from langgraph.graph import StateGraph,START,END
 from langgraph.config import get_stream_writer
 from langchain_core.runnables import RunnableConfig
+from app.service.textbook_retrieval_graph import run_textbook_retrieval
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
@@ -289,11 +290,18 @@ async def call_model(
     # 不用等整句生成完。await 拿到的是一个异步迭代器，
     # 后面的 async for 逐个取 token。
     # await 在这里是"挂起等 DeepSeek 接通直播"，拿到手的 stream 是一个异步迭代器——可以理解为"直播信号源"，后面用 async for 一段段取。
+    if (state["document_ids"] and "textbook_search" not in state["tool_calls_made"]):
+        tool_choice={
+            "type":"function",
+            "function":{"name":"textbook_search"}
+        }
+    else:
+        tool_choice="auto"
     stream = await client.chat.completions.create(
         model="deepseek-chat",
         messages=state["messages"],
         tools=TOOLS,
-        tool_choice="auto",
+        tool_choice=tool_choice,
         temperature=state["temperature"],
         stream=True,  # True的意思一个一个碎片返回
     )
@@ -447,13 +455,23 @@ async def execute_tools(
             if not is_duplicate:
                 try:
                     seen_tool_calls.add(call_key)
-                    tool_result = await execute_tool_resilient(
-                        tool_name=tool_name,
-                        arguments=arguments,
-                        user_id=state["user_id"],
-                        db=db,
-                        document_ids=state["document_ids"],
-                    )
+                    if tool_name=="textbook_search":
+                        tool_result=await run_textbook_retrieval(
+                            question=arguments["question"],
+                            user_id=state["user_id"],
+                            db=db,
+                            top_k=arguments.get("top_k", 3),
+                            document_ids=state["document_ids"]
+                        )
+
+                    else:
+                        tool_result = await execute_tool_resilient(
+                            tool_name=tool_name,
+                            arguments=arguments,
+                            user_id=state["user_id"],
+                            db=db,
+                            document_ids=state["document_ids"],
+                        )
 
 
                 except PermissionError as e:
@@ -487,11 +505,11 @@ async def execute_tools(
                         "message": "工具执行失败，请稍后重试。",
                     }
 
-            print(
-                "\n========== Tool Result =========="
-            )
+                print(
+                    "\n========== Tool Result =========="
+                )
 
-            print(tool_result)
+                print(tool_result)
 
         messages.append(
             {
@@ -572,6 +590,9 @@ async def finish_truncated(
     }
 
 
+
+
+
 #创建图的构造器
 workflow=StateGraph(State)
 
@@ -609,6 +630,10 @@ workflow.add_conditional_edges(
 
 #根据配置生成真正可运行的图
 compiled_graph=workflow.compile()
+
+
+
+
 
 #生成图的调用方，要有人把问题，用户身份和数据库会话加进去并读取图发出的事件
 async def run_graph_stream(

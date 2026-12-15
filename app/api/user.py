@@ -35,22 +35,39 @@ async def login_user(userdata:UserRequest,db:AsyncSession=Depends(get_db)):
 
 #获取用户信息：参数（token）-》验证token（错误报错：无效或过期的token）-》响应结果
 @router.get("/info")
-async def get_user_info(user:User=Depends(user_service.get_current_user)):
+async def get_user_info(user_id:int=Depends(user_service.get_current_user),
+                        db:AsyncSession =Depends(get_db)
+                        ):
+    user = await user_service.get_user_by_id(db,user_id)
     return UserInfoResponse.model_validate(user)
 
 #更新用户信息：参数（token+用户输入的数据）-》验证token（错误报错：无效或过期的token）-》更新用户信息-》响应结果
 @router.put("/update")
-async def update_user_info(user_data:UserUpdateRequest,user:User=Depends(user_service.get_current_user),db:AsyncSession=Depends(get_db)):
-    user=await user_service.update_user(db,user_data,user.username)
+async def update_user_info(
+        user_data:UserUpdateRequest,
+        user_id:int=Depends(user_service.get_current_user),
+        db:AsyncSession=Depends(get_db)
+):
+    user=await user_service.update_user(db,user_data,user_id)
     return UserInfoResponse.model_validate(user)
 
-#修改用户密码：参数（token+旧密码+新密码）-》验证token（错误报错：无效或过期的token）-》验证旧密码（错误报错：旧密码错误）-》更新新密码-》响应结果
-@router.put("/password")
-async def change_password(password_data:UserChangePwdRequest,user:User=Depends(user_service.get_current_user),db:AsyncSession=Depends(get_db)):
-    res_change_pwd=await user_service.change_password(db,password_data,user)
+#修改用户密码：参数（token+旧密码+新密码）-》验证token（错误报错：无效或过期的token）-》验证旧密码（错误报错：旧密码错误）-》更新新密码-》响应结果@router.put("/password")
+async def change_password(
+    password_data: UserChangePwdRequest,
+    user_id: int = Depends(user_service.get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res_change_pwd = await user_service.change_password(
+        db,
+        password_data,
+        user_id,
+    )
     if not res_change_pwd:
-        raise HTTPException(status_code=400,detail="旧密码错误，修改密码失败")
-    return {"message":"修改密码成功"}
+        raise HTTPException(
+            status_code=400,
+            detail="旧密码错误，修改密码失败",
+        )
+    return {"message": "修改密码成功"}
 
 
 

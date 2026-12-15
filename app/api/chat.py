@@ -18,19 +18,19 @@ router = APIRouter(
 @router.post("/ask")
 async def ask(
     question: Question,
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     answer = await chat_service.ask_question(
         question=question.text,
         db=db,
-        user_id=user.id,
+        user_id=user_id,
         document_ids=question.document_ids,
     )
 
     await chat_service.save_chat(
         db=db,
-        user_id=user.id,
+        user_id=user_id,
         question=question.text,
         answer=answer
     )
@@ -43,11 +43,11 @@ async def ask(
 
 @router.get("/history")
 async def history(
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     history = await get_chat_history(
-        user.id,
+        user_id,
         db
     )
 

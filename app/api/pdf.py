@@ -5,8 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.service.user_service import get_current_user
-from app.model.user import User
-
+from app.service.answer_cache import invalidate_user_answer_cache
+from app.service.index_version_service import prepare_current_index_version, restore_active_index,activate_index_version
 from app.service.pdf_service import (
     save_uploaded_pdf,
     process_pdf
@@ -26,7 +26,7 @@ MAX_FILE_SIZE = 20 * 1024 * 1024
 @router.post("/pdf")
 async def upload_pdf(
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user),
     db:AsyncSession=Depends(get_db)
 ):
     """
@@ -115,7 +115,7 @@ async def upload_pdf(
             db=db,
             file_path=str(file_path),
             original_filename=file.filename,
-            user_id=user.id,
+            user_id=user_id,
         )
 
     except ValueError as e:
@@ -133,6 +133,50 @@ async def upload_pdf(
             status_code=500,
             detail="PDF 处理失败，请检查服务器日志"
         )
+
+    #提交数据库之前的工作：用当前内存中的FAISS和metadata保存一个候选版本，并返回他的版本号
+    try:
+        version_id = prepare_current_index_version()
+        await db.commit()
+    #数据库提交前发生异常
+    except Exception:
+        await db.rollback()#撤销尚未提交的数据库事务
+        restore_active_index()#从当前活动版本重新加载metadata，并重建BM25，清掉失败上传留下的缓存影响
+        raise
+    #数据库已经提交：无论新索引能否激活，都要清理用户旧答案缓存
+    await invalidate_user_answer_cache(user_id)
+
+    #尝试激活候选版本
+    try:
+        activate_index_version(version_id)#先确认版本文件有效->更新磁盘上的活动版本指针->让当前FastAPI进程的FAISS，bm25加载该版本
+    except Exception as activation_error:
+        print(
+            f"索引版本激活失败：version_id={version_id}，"
+            f"异常类型={type(activation_error).__name__}"
+        )
+        try:
+            #活动指针仍指向旧版时，把当前进程的FAISS，BM25恢复到旧版
+            restore_active_index()
+        except Exception as restore_error:
+            print(
+                f"索引激活失败，恢复旧索引也失败："
+                f"{type(restore_error).__name__}"
+            )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "教材数据已提交，但索引激活和旧索引恢复均失败；"
+                    f"请重启服务并检查索引版本，待激活版本：{version_id}"
+                ),
+            ) from restore_error
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "教材数据已提交，但新索引激活失败，旧索引已恢复；"
+                f"不要重复上传，待激活版本：{version_id}"
+            )
+        ) from activation_error
+    print(f"检索索引已保存为新版本：{version_id}")
 
     return {
         "message": "PDF 上传并处理成功",

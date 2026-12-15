@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.service.agent_tool import TOOLS, execute_tool_resilient
 from app.service.memory_service import get_chat_history,get_user_memories,select_history_with_budget,summary_process,get_recent_summary,create_or_update_summary
 from app.core.llm_client import client
-
 logger = logging.getLogger(__name__)
 
 
@@ -282,11 +281,18 @@ async def run_agent_stream(
         # 不用等整句生成完。await 拿到的是一个异步迭代器，
         # 后面的 async for 逐个取 token。
         #await 在这里是"挂起等 DeepSeek 接通直播"，拿到手的 stream 是一个异步迭代器——可以理解为"直播信号源"，后面用 async for 一段段取。
+        if document_ids and "textbook_search" not in tool_calls_made:
+            tool_choice={
+                "type":"function",
+                "function":{"name":"textbook_search"},
+            }
+        else:
+            tool_choice="auto"
         stream = await client.chat.completions.create(
             model="deepseek-chat",
             messages=messages,
             tools=TOOLS,
-            tool_choice="auto",
+            tool_choice=tool_choice,
             temperature=temperature,
             stream=True,#True的意思一个一个碎片返回
         )
@@ -486,8 +492,14 @@ async def run_agent_stream(
     yield {
         "type": "done",
         "answer": (
-            "抱歉，处理这个问题时调用工具次数过多，"
-            "请重新描述问题。"
+
+
+
+
+
+
+
+
         ),
         "iterations_used": iterations_used,
         "tool_calls": tool_calls_made,

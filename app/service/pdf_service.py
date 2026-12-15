@@ -9,7 +9,7 @@ from app.vectorstore.faiss_db import vector_store
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.vectorstore.BM25_db import bm25_store
 from app.model.document import DocumentStatus
-
+from app.config import settings
 # =========================
 # PDF 保存目录
 # =========================
@@ -246,13 +246,6 @@ async def process_pdf(
             embeddings=embeddings,
             metadata=metadata
         )
-        bm25_store.build(vector_store.metadata)
-
-    # =========================
-    # 12. 保存 FAISS
-    # =========================
-
-        vector_store.save("data/vectors/faiss_index")
 
     # =========================
     # 13. 更新 vector_id

@@ -87,6 +87,7 @@ async def create_user_memory(
 
     return memory
 
+#抽取长期记忆
 async def extract_user_memories(question:str)->list[str]:
     prompt=f"""
 从下面这句话中，只提取明确用户表达，适合长期保存的个人事实或稳定偏好。
