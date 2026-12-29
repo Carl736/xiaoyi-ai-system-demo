@@ -165,9 +165,6 @@ def get_required_tool_names(
 )->List[str]:
     """根据问题和教材范围，列出本题必须调用的工具。"""
     required_tool_names=[]
-
-    if document_ids:
-        required_tool_names.append("textbook_search")
     normalized_question=re.sub(r"\s+","",question.lower())#去掉问题里的空白
 
     calculation_phrases = (
@@ -197,7 +194,17 @@ def get_required_tool_names(
         normalized_question,
     ) is not None  # 查找“数字 + 运算符 + 数字”的形式。
 
-    if ask_for_calculation or has_arithmetic_expression:
+    is_calculation = ask_for_calculation or has_arithmetic_expression
+    explicit_textbook_request = any(
+        phrase in normalized_question
+        for phrase in ("教材", "课本", "页码", "原文", "引用", "书中")
+    )
+
+    # 选了教材时，知识问答仍必须检索；纯计算题只有明确要求教材依据时才检索。
+    if document_ids and (not is_calculation or explicit_textbook_request):
+        required_tool_names.append("textbook_search")
+
+    if is_calculation:
         required_tool_names.append("calculator")
 
     return required_tool_names
@@ -496,6 +503,7 @@ DEGRADED_THRESHOLD = 0.15
 MAX_PARALLEL_TOOL_CALLS=3#一批里最多同时跑三个工具，避免任务数量过多把PostgreSQL连接池一下占满
 MAX_TOOL_CALLS_PER_BATCH = 10
 TOOL_CALL_TIMEOUT_SECONDS = 30#每条工具调用最多等30s
+TEXTBOOK_SEARCH_TIMEOUT_SECONDS = 90  # 教材检索可能等待 CPU 重排，单独给更长上限
 
 
 async def _execute_with_retry(
@@ -731,10 +739,15 @@ async def execute_tool_call_batch(
                             document_ids=document_ids,
                         )
         started_at=time.perf_counter()
+        timeout_seconds = (
+            TEXTBOOK_SEARCH_TIMEOUT_SECONDS
+            if tool_name == "textbook_search"
+            else TOOL_CALL_TIMEOUT_SECONDS
+        )
         try:
             result=await asyncio.wait_for(
                 execute_with_resources(),
-                timeout=TOOL_CALL_TIMEOUT_SECONDS,
+                timeout=timeout_seconds,
             )
         except asyncio.TimeoutError:
             logger.warning(
@@ -743,7 +756,7 @@ async def execute_tool_call_batch(
                 user_id,
                 tool_call_id,
                 tool_name,
-                TOOL_CALL_TIMEOUT_SECONDS,
+                timeout_seconds,
             )
 
             result = {
@@ -751,7 +764,7 @@ async def execute_tool_call_batch(
                 "error": "tool_timeout",
                 "message": (
                     f"工具 {tool_name} 执行超过 "
-                    f"{TOOL_CALL_TIMEOUT_SECONDS} 秒，已超时。"
+                    f"{timeout_seconds} 秒，已超时。"
                 ),
             }
 
