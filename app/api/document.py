@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
-from app.model.user import User
 from app.service.user_service import get_current_user
 
 from app.service.document_service import (
@@ -30,7 +29,7 @@ router = APIRouter(
 
 @router.get("")
 async def list_documents(
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -39,7 +38,7 @@ async def list_documents(
 
     documents = await get_user_documents(
         db=db,
-        user_id=user.id,
+        user_id=user_id,
     )
 
     return {
@@ -68,7 +67,7 @@ async def list_documents(
 
 @router.get("/stats/overview")
 async def document_stats(
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -77,7 +76,7 @@ async def document_stats(
 
     return await get_document_stats(
         db=db,
-        user_id=user.id,
+        user_id=user_id,
     )
 
 
@@ -90,7 +89,7 @@ async def document_stats(
         document_id: int,
         limit: int = Query(default=12, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
-        user:User=Depends(get_current_user),
+        user_id: int = Depends(get_current_user),
         db:AsyncSession=Depends(get_db),
 ):
     """
@@ -99,7 +98,7 @@ async def document_stats(
     doc =await get_document_by_id(
         db=db,
         document_id=document_id,
-        user_id=user.id,
+        user_id=user_id,
     )
 
     if not doc:
@@ -154,7 +153,7 @@ async def document_stats(
 @router.delete("/{document_id}")
 async def delete_document(
         document_id:int,
-        user:User=Depends(get_current_user),
+        user_id: int = Depends(get_current_user),
         db:AsyncSession=Depends(get_db),
 ):
     """
@@ -165,7 +164,7 @@ async def delete_document(
     success=await soft_delete_document(
         db=db,
         document_id=document_id,
-        user_id=user.id,
+        user_id=user_id,
     )
 
     if not success:
