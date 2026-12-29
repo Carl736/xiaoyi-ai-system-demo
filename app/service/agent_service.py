@@ -337,10 +337,6 @@ async def run_agent_stream(
 
                 if delta.content:
                     content_parts.append(delta.content)
-                    yield {
-                        "type": "token",
-                        "content": delta.content,
-                    }
 
                 if delta.tool_calls:
                     for tc_delta in delta.tool_calls:
@@ -388,6 +384,9 @@ async def run_agent_stream(
                 "truncated": True,
             }
             return
+
+        full_content = "".join(content_parts)
+
         # ---- 工具轮：把累积的分片转成标准 tool_call 格式 ----
         # 标准格式（与非流式一致）：
         # [{"id":..., "type":"function",
@@ -407,6 +406,42 @@ async def run_agent_stream(
                     },
                 }
             )
+
+        if not tool_calls_this_round:
+            validation = validate_tool_call_batch(
+                question=question,
+                document_ids=document_ids,
+                tool_calls=[],
+                completed_tool_names=completed_tool_names,
+            )
+            missing_tool_names = validation["missing_required_tool_names"]
+
+            if missing_tool_names:
+                messages.append({
+                    "role": "system",
+                    "content": (
+                        "本轮遗漏了必需工具："
+                        + ", ".join(missing_tool_names)
+                        + "。请先调用这些工具，拿到结果后再回答。"
+                    ),
+                })
+                continue
+
+            for token_content in content_parts:
+                yield {
+                    "type": "token",
+                    "content": token_content,
+                }
+
+            yield {
+                "type": "done",
+                "answer": full_content,
+                "iterations_used": iterations_used,
+                "tool_calls": tool_calls_made,
+                "truncated": False,
+            }
+            return
+
         try:
             batch_validation=validate_tool_call_batch(
                 question=question,
