@@ -109,51 +109,12 @@ async def ask_question(
             answer = "这项任务未能完整完成。\n\n" + answer
         elif task["status"] != "succeeded":
             answer = "这项任务未能完成，请稍后重试。"
-    #多道任务时，逐项生成答案段落
+    # 多道任务时，由汇总器合并各子任务结果。
     else:
-        answer_sections = []
-
-        for number, task in enumerate(task_results, start=1):
-            title = task.get("question", f"任务 {number}")
-            status = task["status"]
-            task_result = task.get("result") or {}
-
-            if status == "succeeded":
-                task_answer = task_result.get("answer", "")
-            elif status == "incomplete":
-                partial_answer = task_result.get("answer", "")
-                task_answer = (
-                        "任务未完整完成，以下是当前结果：\n"
-                        + partial_answer
-                )
-            elif status == "blocked":
-                task_answer = "由于前置任务未完成，这项任务没有执行。"
-            else:
-                task_answer = "这项任务执行失败，请稍后重试。"
-
-            all_tasks_succeeded = all(
-                task["status"] == "succeeded"
-                for task in task_results
-            )
-
-            if len(task_results) == 1:
-                task = task_results[0]
-                task_result = task.get("result") or {}
-                answer = task_result.get("answer", "")
-
-                if task["status"] == "incomplete":
-                    answer = "这项任务未能完整完成。\n\n" + answer
-                elif task["status"] != "succeeded":
-                    answer = "这项任务未能完成，请稍后重试。"
-            else:
-                answer = await synthesize_task_results(
-                    original_question=question,
-                    task_results=task_results,
-                )
-
-            truncated = not all_tasks_succeeded
-
-        answer = "\n\n".join(answer_sections)
+        answer = await synthesize_task_results(
+            original_question=question,
+            task_results=task_results,
+        )
 
     # 只有所有子任务成功完成时，才允许把总答案写进缓存。
     truncated = not all_tasks_succeeded
