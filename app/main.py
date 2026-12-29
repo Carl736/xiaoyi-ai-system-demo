@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 import logging
@@ -13,7 +14,11 @@ from app.vectorstore.index_registry import (
 )
 from app.api import chat, user, pdf, document
 from app.config import settings
-
+from fastapi import FastAPI, Request
+import re
+import time
+from uuid import uuid4
+from app.core.request_context import request_id_context
 
 
 app = FastAPI(
@@ -23,6 +28,43 @@ app = FastAPI(
 )
 
 logger = logging.getLogger(__name__)
+
+#中间件会在每个http请求经过FAST api后运行
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    incoming_request_id = request.headers.get("X-Request-ID", "")
+
+    if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", incoming_request_id):
+        request_id = incoming_request_id
+    else:
+        request_id = uuid4().hex
+
+    context_token = request_id_context.set(request_id)
+    started_at = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+
+        logger.info(
+            "HTTP request completed method=%s path=%s status_code=%s elapsed_ms=%.1f",
+            request.method,
+            request.url.path,
+            response.status_code,
+            (time.perf_counter() - started_at) * 1000,
+        )
+        return response
+    except Exception:
+        logger.exception(
+            "HTTP request failed method=%s path=%s elapsed_ms=%.1f",
+            request.method,
+            request.url.path,
+            (time.perf_counter() - started_at) * 1000,
+        )
+        raise
+    finally:
+        request_id_context.reset(context_token)
+
 # ==========================================
 # 注册路由
 # ==========================================
@@ -57,9 +99,7 @@ app.mount(
 
 @app.get("/")
 async def root():
-    return {
-        "msg": "小奕启动成功"
-    }
+    return FileResponse(BASE_DIR / "static" / "index.html")
 
 
 # ==========================================

@@ -1,10 +1,21 @@
 import asyncio
-from typing import Dict, Any, Optional, List
-from app.service.textbook_tool import textbook_search, SIMILARITY_THRESHOLD
+import re
+from typing import Dict, Any, Optional, List,Callable
+from app.service.textbook_tool import (
+    get_textbook_info,
+    get_textbook_page,
+    list_user_textbooks,
+    textbook_search,
+    SIMILARITY_THRESHOLD,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.service.calculator_tool import calculator
+import json
+from app.db.database import AsyncSessionLocal
+import logging
+import time
 
-
+logger=logging.getLogger(__name__)
 # ============================================================
 # Tool Definitions
 # ============================================================
@@ -86,11 +97,143 @@ TOOLS = [
                 ]
             }
         }
+    },
+
+    {
+        "type": "function",
+        "function": {
+            "name": "list_user_textbooks",
+            "description": "列出当前登录用户上传的教材及处理状态、页数和 chunk 数。",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+
+    {
+        "type": "function",
+        "function": {
+            "name": "get_textbook_info",
+            "description": "查看当前用户有权访问的教材元信息；当前请求只选择一本教材时可省略 document_id。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {
+                        "type": "string",
+                        "description": "教材 UUID；可从用户消息或之前的工具结果中取得。",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+
+    {
+        "type": "function",
+        "function": {
+            "name": "get_textbook_page",
+            "description": "按 PDF 页码读取数据库中的教材原文 chunk，用于核对页码、引用或原文。当前请求只选择一本教材时可省略 document_id。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "document_id": {
+                        "type": "string",
+                        "description": "教材 UUID；可从用户消息或之前的工具结果中取得。",
+                    },
+                    "page": {
+                        "type": "integer",
+                        "description": "PDF 页码，从 1 开始。",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "最多返回 10 个 chunk，默认 10。",
+                    },
+                },
+                "required": ["page"],
+            },
+        },
     }
 ]
 
-#负责发现问题并抛出异常
-#arguments:模型为这个工具生成的参数字典
+
+#根据用户问题和本次指定的教材，整理出后端认为必须调用的工具名称
+def get_required_tool_names(
+        question:str,
+        document_ids:Optional[List[str]],
+)->List[str]:
+    """根据问题和教材范围，列出本题必须调用的工具。"""
+    required_tool_names=[]
+
+    if document_ids:
+        required_tool_names.append("textbook_search")
+    normalized_question=re.sub(r"\s+","",question.lower())#去掉问题里的空白
+
+    calculation_phrases = (
+        "计算一下",
+        "请计算",
+        "帮我算",
+        "算一下",
+        "算出",
+        "求值",
+        "结果是多少",
+        "等于多少",
+        "解方程",
+        "求导",
+        "求积分",
+        "求极限",
+        "求函数值",
+        "化简表达式",
+    )
+
+    ask_for_calculation=any(
+        phrase in normalized_question
+        for phrase in calculation_phrases
+    )#有关键词就返回True
+
+    has_arithmetic_expression = re.search(
+        r"\d+(?:\.\d+)?(?:\+|-|\*|/|×|÷|\^)\d+(?:\.\d+)?",
+        normalized_question,
+    ) is not None  # 查找“数字 + 运算符 + 数字”的形式。
+
+    if ask_for_calculation or has_arithmetic_expression:
+        required_tool_names.append("calculator")
+
+    return required_tool_names
+
+#对照必调工具清单，检查“之前已经完成的工具”加上“模型本轮计划调用的工具”，还缺哪些工具
+#检查必须工具是否被漏掉
+def get_missing_required_tool_names(
+    required_tool_names: List[str],
+    tool_calls: List[Dict[str, Any]],
+    completed_tool_names: List[str],
+) -> List[str]:
+    """找出本轮和之前都还没有完成的必调工具。"""
+    planned_tool_names = set()
+
+    for tool_call in tool_calls:
+        if not isinstance(tool_call, dict):
+            continue
+
+        function = tool_call.get("function")
+        if not isinstance(function, dict):
+            continue
+
+        tool_name = function.get("name")
+        if isinstance(tool_name, str):
+            planned_tool_names.add(tool_name)
+
+    available_tool_names = set(completed_tool_names) | planned_tool_names
+
+    return [
+        tool_name
+        for tool_name in required_tool_names
+        if tool_name not in available_tool_names
+    ]
+
+#检查单个工具的参数，拿着工具名去TOOLS里找对应定义，主要检查
+#工具是否存在、参数是不是字典、必填参数有没有、有没有传入工具没声明的参数，参数类型是否正确
 def validate_tool_arguments(tool_name, arguments):
     matched_tool=None
 
@@ -155,6 +298,98 @@ def validate_tool_arguments(tool_name, arguments):
             )
 
 
+#先整理并检查整批工具调用，暂时不执行工具
+#检查tool_calls是列表->检查调用数量没有超过10 ->逐条检查调用ID是否有效、是否重复
+#->读取工具名和JSON参数->校验参数，把整理好的调用放进prepared_calls->循环结束后返回整批
+def prepare_tool_call_batch(
+    tool_calls: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """检验并校验一整批工具调用，暂时不执行工具:单条参数错误不拒绝整批"""
+    if not isinstance(tool_calls,list):
+        raise ValueError("工具调用批次必须是列表")
+
+    if len(tool_calls) > MAX_TOOL_CALLS_PER_BATCH:
+        raise ValueError(
+            f"一批最多允许 {MAX_TOOL_CALLS_PER_BATCH} 个工具调用，"
+            f"本批收到 {len(tool_calls)} 个"
+        )
+
+    prepared_calls=[]#放最终整理好的调用。
+    seen_tool_call_ids=set()#记录已经见过的调用id，用来检查同一批有没有重复id
+
+    for tool_call in tool_calls:
+        #没有调用对象或有效ID时，无法把结果给对应调用，所以整批拒绝
+        if not isinstance(tool_call,dict):
+            raise ValueError("批次中的每个工具调用都必须是对象")
+
+        tool_call_id=tool_call.get("id")
+        if not isinstance(tool_call_id,str) or not tool_call_id:
+            raise ValueError("工具调用缺少有效的 tool_call_id")
+
+        if tool_call_id in seen_tool_call_ids:
+            raise ValueError(f"工具调用ID重复：{tool_call_id}")
+        seen_tool_call_ids.add(tool_call_id)
+
+        function =tool_call.get("function")
+        tool_name=""
+        arguments={}
+        validation_error=None
+
+        #从这里开始，错误只记在当前调用上，继续检查同一批其它调用
+        try:
+            if not isinstance(function,dict):
+                raise ValueError(f"工具调用{tool_call_id}缺少function")
+
+            raw_tool_name=function.get("name")
+            if not isinstance(raw_tool_name,str) or not raw_tool_name:
+                raise ValueError("工具调用缺少有效的tool_name")
+
+            tool_name=raw_tool_name
+
+            raw_arguments = function.get("arguments", "{}")
+            if not isinstance(raw_arguments,str):
+                raise ValueError(f"工具{tool_name}的arguments必须是JSON字符")
+            arguments = json.loads(raw_arguments or "{}")
+            validate_tool_arguments(tool_name,arguments)
+
+        except (ValueError, json.JSONDecodeError) as error:
+            validation_error = str(error)
+
+        prepared_calls.append({
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "arguments": arguments,
+            "validation_error": validation_error,
+        })
+
+    return prepared_calls
+
+#把以上几种校验串起来
+def validate_tool_call_batch(
+    question: str,
+    document_ids: Optional[List[str]],
+    tool_calls: List[Dict[str, Any]],
+    completed_tool_names: List[str],
+) -> Dict[str, Any]:
+    """校验一批工具调用的参数，并检查必调工具是否齐全。"""
+    required_tool_names = get_required_tool_names(
+        question=question,
+        document_ids=document_ids,
+    )
+
+    prepared_calls = prepare_tool_call_batch(tool_calls)
+
+    missing_required_tool_names = get_missing_required_tool_names(
+        required_tool_names=required_tool_names,
+        tool_calls=tool_calls,
+        completed_tool_names=completed_tool_names,
+    )
+
+    return {
+        "required_tool_names": required_tool_names,
+        "prepared_calls": prepared_calls,
+        "missing_required_tool_names": missing_required_tool_names,
+    }
 
 # ============================================================
 # Tool Executor
@@ -198,6 +433,27 @@ async def execute_tool(
             threshold=effective_threshold
         )
 
+    if tool_name == "list_user_textbooks":
+        return await list_user_textbooks(user_id=user_id, db=db)
+
+    if tool_name == "get_textbook_info":
+        return await get_textbook_info(
+            user_id=user_id,
+            db=db,
+            document_id=arguments.get("document_id"),
+            allowed_document_ids=document_ids,
+        )
+
+    if tool_name == "get_textbook_page":
+        return await get_textbook_page(
+            page=arguments["page"],
+            user_id=user_id,
+            db=db,
+            document_id=arguments.get("document_id"),
+            allowed_document_ids=document_ids,
+            limit=arguments.get("limit", 10),
+        )
+
 
     # ========================================================
     # calculator
@@ -237,6 +493,9 @@ RETRY_BASE_DELAY = 1.0   # 退避基数（秒）：第 1 次等 1s，第 2 次�
 # 降级参数：放宽到什么程度目前是拍脑袋定的，
 # 后续可以用 eval 对照（0.5 / 0.6 / 0.7）验证
 DEGRADED_THRESHOLD = 0.15
+MAX_PARALLEL_TOOL_CALLS=3#一批里最多同时跑三个工具，避免任务数量过多把PostgreSQL连接池一下占满
+MAX_TOOL_CALLS_PER_BATCH = 10
+TOOL_CALL_TIMEOUT_SECONDS = 30#每条工具调用最多等30s
 
 
 async def _execute_with_retry(
@@ -370,3 +629,218 @@ async def execute_tool_resilient(
     # ==========================================
 
     return result
+
+async def execute_tool_call_batch(
+        prepared_calls:List[Dict[str,Any]],#前一步处理好的调用
+        user_id:int,
+        document_ids:Optional[List[str]],
+        seen_tool_calls:set[str],
+        tool_runner:Optional[Callable[...,Any]]=None,
+)->List[Dict[str,Any]]:
+
+    batch_started_at = time.perf_counter()
+    #限制本轮最多同时运行的工具数量
+    semaphore=asyncio.Semaphore(MAX_PARALLEL_TOOL_CALLS)
+
+    #按 tool_call_id 保存每个工具的结果
+    result_by_id={}
+
+    #收集本轮真正需要执行的调用
+    calls_to_run=[]
+
+    #只记录本批次已经安排执行的调用签名
+    #用它拦截同一批里的重复调用，不代表调用已经成功
+    batch_call_keys:set[str]=set()
+
+    #记录每个tool_call_id对应的调用签名
+    call_key_by_id:Dict[str,str]={}
+
+    #先登记调用签名，拦截历史或本批次中的重复调用
+    for prepared_call in prepared_calls:
+        tool_call_id=prepared_call["tool_call_id"]
+        tool_name=prepared_call["tool_name"]
+        arguments=prepared_call["arguments"]
+        validation_error = prepared_call.get("validation_error")
+
+        if validation_error is not None:
+            result_by_id[tool_call_id] = {
+                "tool_call_id": tool_call_id,
+                "tool_name": tool_name,
+                "result": {
+                    "success": False,
+                    "error": "invalid_tool_arguments",
+                    "message": validation_error,
+                },
+            }
+            continue
+        normalized_arguments=json.dumps(
+            arguments,
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+
+        call_key=f"{tool_name}:{normalized_arguments}"#和工具名组合成调用签名
+
+        #如果这组工具名+参数以前已经出现过，就不执行他，并为他准备一个重复调用错误结果
+        if call_key in seen_tool_calls or call_key in batch_call_keys:
+            result_by_id[tool_call_id]={
+                "tool_call_id":tool_call_id,
+                "tool_name":tool_name,
+                "result":{
+                    "success":False,
+                    "error":"duplicate_tool_call",
+                    "message":"该工具和参数已经调用过",
+                },
+            }
+            continue
+
+        #先只登记为“本批次已安排”，还不算历史调用成功。
+        batch_call_keys.add(call_key)
+        call_key_by_id[tool_call_id]=call_key
+        calls_to_run.append(prepared_call)
+
+    #执行单条调用
+    async def run_one(
+            prepared_call:Dict[str,Any]
+    )->Dict[str,Any]:
+        tool_call_id=prepared_call["tool_call_id"]
+        tool_name=prepared_call["tool_name"]
+        arguments=prepared_call["arguments"]
+
+        async def execute_with_resources():
+            #先拿并发名额，名额用满时，这条调用会等前面的工具执行完
+            async with semaphore:
+                #为这次调用单独创建数据库回话。不能让几个并发工具共用同一个SQLAchemy Asession
+                async with AsyncSessionLocal() as tool_db:
+                    #分两种执行方式
+
+                    #没有传入自定义执行器时，走普通Agent的工具执行与降级重试、降级逻辑
+                    if tool_runner is None:
+                        return await execute_tool_resilient(
+                            tool_name=tool_name,
+                            arguments=arguments,
+                            user_id=user_id,
+                            db=tool_db,
+                            document_ids=document_ids
+                        )
+                    return await tool_runner(
+                            tool_name=tool_name,
+                            arguments=arguments,
+                            user_id=user_id,
+                            db=tool_db,
+                            document_ids=document_ids,
+                        )
+        started_at=time.perf_counter()
+        try:
+            result=await asyncio.wait_for(
+                execute_with_resources(),
+                timeout=TOOL_CALL_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Agent 工具调用超时 user_id=%s tool_call_id=%s "
+                "tool_name=%s timeout_seconds=%s",
+                user_id,
+                tool_call_id,
+                tool_name,
+                TOOL_CALL_TIMEOUT_SECONDS,
+            )
+
+            result = {
+                "success": False,
+                "error": "tool_timeout",
+                "message": (
+                    f"工具 {tool_name} 执行超过 "
+                    f"{TOOL_CALL_TIMEOUT_SECONDS} 秒，已超时。"
+                ),
+            }
+
+
+
+        except PermissionError as error:
+            result = {
+                "success": False,
+                "error": "permission_denied",
+                "message": str(error),
+            }
+        except ValueError as error:
+            result = {
+                "success": False,
+                "error": "invalid_argument",
+                "message": str(error),
+            }
+        except Exception as error:
+            logger.exception(
+                "Agent 工具执行失败 user_id=%s tool_call_id=%s tool_name=%s",
+                user_id,
+                tool_call_id,
+                tool_name,
+            )
+
+            result = {
+                "success": False,
+                "error": "tool_execution_failed",
+                "message": "工具执行失败，请稍后重试。",
+            }
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        error_code = (
+            result.get("error")
+            if isinstance(result, dict)
+            else None
+        )
+        logger.info(
+            "Agent 工具调用结束 user_id=%s tool_call_id=%s "
+            "tool_name=%s elapsed_ms=%.1f error=%s",
+            user_id,
+            tool_call_id,
+            tool_name,
+            elapsed_ms,
+            error_code or "-",
+        )
+
+        return {
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "result": result,
+        }
+    #gather 同时启动多个异步调用并等待他们完成。结果放进result_by_id
+    execute_results=await asyncio.gather(
+        *(run_one(prepared_call) for prepared_call in calls_to_run)
+    )
+    for execute_result in execute_results:
+         tool_call_id=execute_result["tool_call_id"]
+         tool_result=execute_result["result"]
+
+         tool_failed=(
+             isinstance(tool_result,dict)
+             and tool_result.get("success") is False
+         )
+         if not tool_failed:
+             call_key=call_key_by_id.get(tool_call_id)
+             if call_key is not None:
+                 seen_tool_calls.add(call_key)
+         result_by_id[execute_result["tool_call_id"]]=execute_result
+
+    batch_results = [
+        result_by_id[prepared_call["tool_call_id"]]
+        for prepared_call in prepared_calls
+    ]
+
+    failed_count = sum(
+        isinstance(item["result"], dict)
+        and item["result"].get("success") is False
+        for item in batch_results
+    )
+    batch_elapsed_ms = (time.perf_counter() - batch_started_at) * 1000
+
+    logger.info(
+        "Agent 工具批次结束 user_id=%s total_calls=%s "
+        "executed_calls=%s failed_calls=%s elapsed_ms=%.1f",
+        user_id,
+        len(prepared_calls),
+        len(calls_to_run),
+        failed_count,
+        batch_elapsed_ms,
+    )
+
+    return batch_results

@@ -8,12 +8,24 @@
 
 #!!!!!!!!
 #Langgraph节点的作用是做一段工作并返回State更新
-from typing import TypedDict,Annotated
+from typing import TypedDict,Annotated,Dict,Any,Optional,List
 from sqlalchemy.ext.asyncio import AsyncSession
 from operator import add
+import asyncio
 import json
-from app.core.llm_client import client
-from app.service.agent_tool import TOOLS, execute_tool_resilient
+from openai import APITimeoutError, APIError
+from app.core.llm_client import (
+    client,
+    iter_llm_stream_with_timeout,
+    LLM_RESPONSE_TIMEOUT_SECONDS,
+)
+from app.service.agent_tool import (
+    TOOLS,
+    execute_tool_call_batch,
+    execute_tool_resilient,
+    prepare_tool_call_batch,
+    validate_tool_call_batch,
+)
 from app.service.memory_service import get_chat_history,get_user_memories,select_history_with_budget,summary_process,get_recent_summary,create_or_update_summary
 import logging
 from langgraph.graph import StateGraph,START,END
@@ -47,9 +59,18 @@ SYSTEM_PROMPT = """
 应优先使用 calculator，
 不要自己进行复杂计算。
 
+3. list_user_textbooks
+列出当前登录用户自己的教材和处理状态；用户问上传了哪些教材、教材列表时使用。
+
+4. get_textbook_info
+查看当前用户有权访问的教材元信息，例如页数、chunk 数和处理状态。请求只选了一本教材时可以省略 document_id。
+
+5. get_textbook_page
+按 PDF 页码读取数据库中保存的教材原文 chunk，用于核对原文和引用。请求只选了一本教材时可以省略 document_id。
+
 ## 工具调用铁律（必须遵守）
 
-1. 只要问题涉及教材，你**必须**先调用 textbook_search 拿到检索结果，
+1. 只要问题涉及教材知识、例题或解题方法，你**必须**先调用 textbook_search 拿到检索结果，
    再组织回答。**禁止**在未调用工具的情况下回答教材问题，
    更**禁止**声称"我检索过了"而实际上没有调用工具——这是撒谎。
 
@@ -58,7 +79,17 @@ SYSTEM_PROMPT = """
 
 3. 只有当问题既不涉及教材、也不涉及计算时，才可以直接回答。
 
+4. 教材清单问题调用 list_user_textbooks；教材状态或统计问题调用 get_textbook_info；明确页码的原文核对问题调用 get_textbook_page。若请求指定了 document_ids，本轮工具调用批次还必须包含 textbook_search；需要计算时也必须包含 calculator。不能猜测 document_id；只能使用用户提供的值或之前工具返回的值。
+
 如果问题不需要工具，可以直接回答。
+
+## 多步骤任务处理
+
+1. 用户提出多个明确子问题时，逐项检查每个子问题是否完成。
+2. 如果多个子问题需要的工具彼此独立，尽量在同一次模型响应中发出这些调用。
+3. 如果后一个子问题必须依赖前一个工具结果，再进入下一轮。
+4. 收齐本轮工具结果后检查是否覆盖所有子问题；结果不足或工具失败时要明确说明。
+5. 已经获得相同工具、相同参数的结果时优先复用，不要原样重复调用。
 
 回答教材问题时：
 
@@ -117,6 +148,9 @@ class State(TypedDict):
     iterations_used:int
     pending_tool_calls:list[dict]#tc_acc整理得到的toll_calls_this_round
     tool_calls_made:list[str]
+    completed_tool_names:list[str]
+    missing_required_tool_names:list[str]
+    tool_batch_error:str
     seen_tool_calls:set[str]
     truncated:bool
     answer:str
@@ -290,18 +324,11 @@ async def call_model(
     # 不用等整句生成完。await 拿到的是一个异步迭代器，
     # 后面的 async for 逐个取 token。
     # await 在这里是"挂起等 DeepSeek 接通直播"，拿到手的 stream 是一个异步迭代器——可以理解为"直播信号源"，后面用 async for 一段段取。
-    if (state["document_ids"] and "textbook_search" not in state["tool_calls_made"]):
-        tool_choice={
-            "type":"function",
-            "function":{"name":"textbook_search"}
-        }
-    else:
-        tool_choice="auto"
-    stream = await client.chat.completions.create(
+    stream_request = client.chat.completions.create(
         model="deepseek-chat",
         messages=state["messages"],
         tools=TOOLS,
-        tool_choice=tool_choice,
+        tool_choice="auto",
         temperature=state["temperature"],
         stream=True,  # True的意思一个一个碎片返回
     )
@@ -314,52 +341,73 @@ async def call_model(
     # tc_acc: {index: {"id":..., "name":..., "arguments": "..."}}
     tc_acc = {}  # 用于收集工具调用碎片
 
-    async for chunk in stream:  # 读取每个流式chunk
-        # chunk 是完整的响应包，delta 是"这一小包里新增的内容"。注意是新增——每个包只带增量，不带之前发过的。
-        delta = chunk.choices[0].delta
+    try:
+        async for chunk in iter_llm_stream_with_timeout(
+            stream_request,
+            timeout_seconds=LLM_RESPONSE_TIMEOUT_SECONDS,
+        ):
+            # chunk 是完整的响应包，delta 是这一包新增的内容。
+            delta = chunk.choices[0].delta
 
+            if delta.content:
+                content_parts.append(delta.content)
+                my_stream_writer({
+                    "type": "token",
+                    "content": delta.content,
+                })
 
-        if delta.content:
-            content_parts.append(delta.content)  # ① 存进 content_parts（最后要拼成完整答案）
-            my_stream_writer({
-                "type": "token",
-                "content": delta.content,
-            })
-
-
-        # 等拼完整了再执行。
-        if delta.tool_calls:
-            for tc_delta in delta.tool_calls:
-                # setdefault：如果字典存在就取出原字典，如果不存在就创建空字典
-                acc = tc_acc.setdefault(
-                    tc_delta.index,
-                    {"id": "", "name": "", "arguments": ""},
-                )
-                if tc_delta.id:  # 如果这次碎片带有工具调用id，就存下来
-                    acc["id"] = tc_delta.id
-                if tc_delta.function:
-                    if tc_delta.function.name:
-                        acc["name"] = tc_delta.function.name
-                    if tc_delta.function.arguments:
-                        # arguments 是字符串碎片，要拼接，
-                        # 不能覆盖（否则只剩最后一片）。
-                        acc["arguments"] += tc_delta.function.arguments
-
-    full_content = "".join(content_parts)  # 将之前的文本碎片拼成完整的字符串
-    # ---- 本轮是工具轮还是回答轮？----
-    if not tc_acc:  # 如果没有工具调用，那就是普通回答轮
-        return{
-            "answer":full_content,
-            "pending_tool_calls":[],
-            "iterations_used":iterations_used
+            if delta.tool_calls:
+                for tc_delta in delta.tool_calls:
+                    acc = tc_acc.setdefault(
+                        tc_delta.index,
+                        {"id": "", "name": "", "arguments": ""},
+                    )
+                    if tc_delta.id:
+                        acc["id"] = tc_delta.id
+                    if tc_delta.function:
+                        if tc_delta.function.name:
+                            acc["name"] = tc_delta.function.name
+                        if tc_delta.function.arguments:
+                            acc["arguments"] += tc_delta.function.arguments
+    except (asyncio.TimeoutError, APITimeoutError):
+        logger.warning(
+            "LangGraph 模型流超时 user_id=%s round=%s timeout_seconds=%s",
+            state["user_id"],
+            iterations_used,
+            LLM_RESPONSE_TIMEOUT_SECONDS,
+        )
+        return {
+            "iterations_used": iterations_used,
+            "answer": (
+                f"模型响应超过 {LLM_RESPONSE_TIMEOUT_SECONDS:g} 秒仍未完成，"
+                "请稍后重试。"
+            ),
+            "pending_tool_calls": [],
+            "missing_required_tool_names": [],
+            "tool_batch_error": "",
+            "full_content": "",
+            "truncated": True,
+        }
+    except APIError as error:
+        logger.exception(
+            "LangGraph 模型请求失败 user_id=%s round=%s error_type=%s",
+            state["user_id"],
+            iterations_used,
+            type(error).__name__,
+        )
+        return {
+            "iterations_used": iterations_used,
+            "answer": "模型服务暂时不可用，请稍后重试。",
+            "pending_tool_calls": [],
+            "missing_required_tool_names": [],
+            "tool_batch_error": "",
+            "full_content": "",
+            "truncated": True,
         }
 
-    # ---- 工具轮：把累积的分片转成标准 tool_call 格式 ----
-    # 标准格式（与非流式一致）：
-    # [{"id":..., "type":"function",
-    #   "function":{"name":..., "arguments":...}}]
-    # 只有转成这个格式，execute_tool_resilient 和
-    # messages.append 才能复用，不用重写。
+    full_content = "".join(content_parts)  # 将之前的文本碎片拼成完整的字符串
+
+    # ---- 把模型本轮工具调用整理成标准格式 ----
     tool_calls_this_round = []  # 构造标准工具调用列表
     for idx in sorted(tc_acc.keys()):  # 按工具调用索引排序
         acc = tc_acc[idx]
@@ -374,157 +422,171 @@ async def call_model(
             }
         )
 
+    # 在任何工具执行前，先校验本轮的整个调用批次。
+    try:
+        batch_validation = validate_tool_call_batch(
+            question=state["question"],
+            document_ids=state["document_ids"],
+            tool_calls=tool_calls_this_round,
+            completed_tool_names=state["completed_tool_names"],
+        )
+    except ValueError as error:
+        return {
+            "iterations_used": iterations_used,
+            "answer": "",
+            "pending_tool_calls": [],
+            "full_content": "",
+            "missing_required_tool_names": [],
+            "tool_batch_error": str(error),
+            "messages": [{
+                "role": "system",
+                "content": (
+                    f"工具调用批次校验失败：{error}。"
+                    "本轮没有执行任何工具，请重新规划完整的工具调用批次。"
+                ),
+            }],
+        }
+
+    missing_tool_names = batch_validation["missing_required_tool_names"]
+    if missing_tool_names and not tool_calls_this_round:
+        return {
+            "iterations_used": iterations_used,
+            "answer": "",
+            "pending_tool_calls": [],
+            "full_content": "",
+            "missing_required_tool_names": missing_tool_names,
+            "tool_batch_error": "",
+            "messages": [{
+                "role": "system",
+                "content": (
+                    "工具调用批次缺少必需工具："
+                    + ", ".join(missing_tool_names)
+                    + "。本轮没有执行任何工具，请补齐后再回答。"
+                ),
+            }],
+        }
+
+    if tool_calls_this_round:
+        return {
+            "iterations_used": iterations_used,
+            "pending_tool_calls": tool_calls_this_round,
+            "full_content": full_content,
+            "missing_required_tool_names": missing_tool_names,
+            "tool_batch_error": "",
+        }
+
+    # 没有必需工具遗漏时，才把最终答案流式交给用户。
+    for token_content in content_parts:
+        my_stream_writer({
+            "type": "token",
+            "content": token_content,
+        })
+
     return {
-        "iterations_used":iterations_used,
-        "pending_tool_calls":tool_calls_this_round,
-        "full_content":full_content
+        "iterations_used": iterations_used,
+        "answer": full_content,
+        "pending_tool_calls": [],
+        "missing_required_tool_names": [],
+        "tool_batch_error": "",
     }
 
 
-#工具节点，call_model只告诉图“模型想调用哪些工具”，
-# 该节点才负责工具执行
-async def execute_tools(
-        state:State,
-        config:RunnableConfig
+# LangGraph 的教材检索继续走项目原有检索图，其余工具走公共兜底执行器。
+async def execute_graph_tool(
+        tool_name: str,
+        arguments: Dict[str, Any],
+        user_id: int,
+        db: AsyncSession,
+        document_ids: Optional[List[str]],
 ):
-    db=config["configurable"]["db"]
-    iterations_used=state["iterations_used"]
-    tool_calls_made=list(state["tool_calls_made"])
-    seen_tool_calls=set(state["seen_tool_calls"])
-    messages=[]
-    my_stream_writer=get_stream_writer()
-    # 把本轮 assistant 消息拼回去（dict 形式，API 接受），
-    # 否则下一轮 LLM 不知道上一轮调了什么工具。
+    if tool_name == "textbook_search":
+        return await run_textbook_retrieval(
+            question=arguments["question"],
+            user_id=user_id,
+            db=db,
+            top_k=arguments.get("top_k", 3),
+            document_ids=document_ids,
+        )
 
-    tool_calls_this_round=state["pending_tool_calls"]
-    messages.append(
-        {
-            "role": "assistant",
-            "content": state["full_content"] or None,
-            "tool_calls": tool_calls_this_round,
-        }
+    return await execute_tool_resilient(
+        tool_name=tool_name,
+        arguments=arguments,
+        user_id=user_id,
+        db=db,
+        document_ids=document_ids,
     )
 
-    for tc in tool_calls_this_round:
-        tool_name = tc["function"]["name"]
-        tool_call_id = tc["id"]
-        tool_calls_made.append(tool_name)
 
+# 工具节点：先登记调用、并发执行批次，再按原 tool_call_id 回填结果。
+async def execute_tools(
+        state: State,
+        config: RunnableConfig,
+):
+    tool_calls_made = list(state["tool_calls_made"])
+    completed_tool_names = list(state["completed_tool_names"])
+    seen_tool_calls = set(state["seen_tool_calls"])
+    messages = []
+    my_stream_writer = get_stream_writer()
+    tool_calls_this_round = state["pending_tool_calls"]
+    prepared_calls = prepare_tool_call_batch(tool_calls_this_round)
+
+    # 先把模型发出的整批调用消息记入对话，后面每个 call_id 都要有对应结果。
+    messages.append({
+        "role": "assistant",
+        "content": state["full_content"] or None,
+        "tool_calls": tool_calls_this_round,
+    })
+
+    for prepared_call in prepared_calls:
+        tool_name = prepared_call["tool_name"] or "unknown"
+        tool_calls_made.append(tool_name)
         my_stream_writer({
             "type": "tool_call",
             "tool": tool_name,
         })
 
-        is_duplicate = False
-        try:
-            arguments = json.loads(
-                tc["function"]["arguments"] or "{}"
-            )
-            normalized_arguments = json.dumps(
-                arguments,
-                sort_keys=True,
-                ensure_ascii=False,
-            )  # 把参数字典整理成固定顺序的字符串
-            call_key = f"{tool_name}:{normalized_arguments}"
-            if call_key in seen_tool_calls:
-                print(
-                    f"[Tool Guard] 重复调用已拦截，"
-                    f"tool={tool_name}"
-                )
-                is_duplicate = True
-                tool_result = {
-                    "success": False,
-                    "error": "duplicate_tool_call",
-                    "message": "该工具和参数已经被调用过，不要原样重复调用，可以使用之前的结果或修改参数",
-                }
+    batch_results = await execute_tool_call_batch(
+        prepared_calls=prepared_calls,
+        user_id=state["user_id"],
+        document_ids=state["document_ids"],
+        seen_tool_calls=seen_tool_calls,
+        tool_runner=execute_graph_tool,
+    )
 
-
-        except json.JSONDecodeError:
-
-            tool_result = {
-                "success": False,
-                "error": "invalid_tool_arguments",
-                "message": "工具参数不是合法 JSON。",
-            }
-
-        else:
-
-            # 复用第一步的兜底 wrapper：重试→降级→明确失败。
-
-            # 自己不再写一套 try/except。
-            if not is_duplicate:
-                try:
-                    seen_tool_calls.add(call_key)
-                    if tool_name=="textbook_search":
-                        tool_result=await run_textbook_retrieval(
-                            question=arguments["question"],
-                            user_id=state["user_id"],
-                            db=db,
-                            top_k=arguments.get("top_k", 3),
-                            document_ids=state["document_ids"]
-                        )
-
-                    else:
-                        tool_result = await execute_tool_resilient(
-                            tool_name=tool_name,
-                            arguments=arguments,
-                            user_id=state["user_id"],
-                            db=db,
-                            document_ids=state["document_ids"],
-                        )
-
-
-                except PermissionError as e:
-
-                    tool_result = {
-                        "success": False,
-                        "error": "permission_denied",
-                        "message": str(e),
-                    }
-
-                except ValueError as e:
-
-                    tool_result = {
-                        "success": False,
-                        "error": "invalid_argument",
-                        "message": str(e),
-                    }
-                    print(f"[Tool Guard] 第{iterations_used}轮，工具 {tool_name} 被拒绝，原因：{e}")
-
-                except Exception as e:
-
-                    print(
-                        "\n========== Tool Error =========="
-                    )
-
-                    print(e)
-
-                    tool_result = {
-                        "success": False,
-                        "error": "tool_execution_failed",
-                        "message": "工具执行失败，请稍后重试。",
-                    }
-
-                print(
-                    "\n========== Tool Result =========="
-                )
-
-                print(tool_result)
-
-        messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": tool_call_id,
-                "content": json.dumps(
-                    tool_result,
-                    ensure_ascii=False,
-                ),
-            }
+    for batch_result in batch_results:
+        tool_name = batch_result["tool_name"]
+        tool_result = batch_result["result"]
+        tool_failed = (
+            isinstance(tool_result, dict)
+            and tool_result.get("success") is False
         )
+
+        if not tool_failed and tool_name not in completed_tool_names:
+            completed_tool_names.append(tool_name)
+
+        messages.append({
+            "role": "tool",
+            "tool_call_id": batch_result["tool_call_id"],
+            "content": json.dumps(tool_result, ensure_ascii=False),
+        })
+
+    missing_tool_names = state["missing_required_tool_names"]
+    if missing_tool_names:
+        messages.append({
+            "role": "system",
+            "content": (
+                "本轮已执行可执行的工具调用，但仍缺少必需工具："
+                + ", ".join(missing_tool_names)
+                + "。下一轮请补齐这些工具，拿到结果后再回答。"
+            ),
+        })
+
     return {
-        "messages":messages,
-        "tool_calls_made":tool_calls_made,
-        "seen_tool_calls":seen_tool_calls
+        "messages": messages,
+        "tool_calls_made": tool_calls_made,
+        "completed_tool_names": completed_tool_names,
+        "seen_tool_calls": seen_tool_calls,
+        "missing_required_tool_names": [],
     }
 
 
@@ -532,8 +594,18 @@ async def execute_tools(
 def route_after_model(
         state:State
 )->str:
+    if state["tool_batch_error"]:
+        if state["iterations_used"] >= state["max_iteration"]:
+            return "finish_truncated"
+        return "call_model"
+
     if state["pending_tool_calls"]:
         return "execute_tools"
+
+    if state["missing_required_tool_names"]:
+        if state["iterations_used"] >= state["max_iteration"]:
+            return "finish_truncated"
+        return "call_model"
 
     return "finish_answer"
 
@@ -558,7 +630,7 @@ async def finish_answer(
             "answer":state["answer"],
             "iterations_used":state["iterations_used"],
             "tool_calls":state["tool_calls_made"],
-            "truncated":False
+            "truncated": state["truncated"],
         }
     )
 
@@ -615,7 +687,9 @@ workflow.add_conditional_edges(
     route_after_model,
     {
         "execute_tools":"execute_tools",
+        "call_model":"call_model",
         "finish_answer":"finish_answer",
+        "finish_truncated":"finish_truncated",
     },
 )
 
@@ -652,6 +726,9 @@ async def run_graph_stream(
         "iterations_used":0,
         "pending_tool_calls":[],
         "tool_calls_made": [],
+        "completed_tool_names": [],
+        "missing_required_tool_names": [],
+        "tool_batch_error": "",
         "seen_tool_calls": set(),
         "truncated": False,
         "answer": "",

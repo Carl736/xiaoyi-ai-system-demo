@@ -2,7 +2,7 @@
 
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -88,6 +88,8 @@ async def document_stats(
 @router.get("/{document_id}")
 async def document_stats(
         document_id: int,
+        limit: int = Query(default=12, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
         user:User=Depends(get_current_user),
         db:AsyncSession=Depends(get_db),
 ):
@@ -110,6 +112,8 @@ async def document_stats(
     chunks=await get_document_chunks(
         db=db,
         document_id=document_id,
+        limit=limit,
+        offset=offset,
     )
 
     return{
@@ -135,7 +139,10 @@ async def document_stats(
                 "created_at":chunk.created_at,
             }
             for chunk in chunks
-        ]
+        ],
+        "chunk_limit": limit,
+        "chunk_offset": offset,
+        "has_more": offset + len(chunks) < (doc.total_chunks or 0),
 
     }
 
@@ -153,9 +160,7 @@ async def delete_document(
     """
     软删除文档。
 
-    注意：
-    当前这里只删除 PostgreSQL 中的 Document 状态。
-    FAISS 向量删除需要单独处理。
+    删除当前用户文档，并同步清除该文档关联的检索向量。
     """
     success=await soft_delete_document(
         db=db,

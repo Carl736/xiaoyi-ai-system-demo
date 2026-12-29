@@ -234,6 +234,8 @@ async def soft_delete_document(
 async def get_document_chunks(
     db: AsyncSession,
     document_id: int,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> List[DocumentChunk]:
 
     stmt = (
@@ -245,6 +247,10 @@ async def get_document_chunks(
             DocumentChunk.chunk_index#index是文档内部顺序
         )
     )
+    if offset > 0:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
 
     result = await db.execute(stmt)
 
