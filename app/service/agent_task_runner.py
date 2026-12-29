@@ -1,7 +1,10 @@
 #任务调度器：按任务依赖分批执行
 import asyncio
+import logging
 from typing import Any,Awaitable,Callable,Dict,List,Optional
 from app.db.database import AsyncSessionLocal
+
+logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_SUBTASKS=3 #并发上限和worker类型：最多同时跑三道子任务
 
@@ -141,12 +144,31 @@ async def execute_task_plan(
                 task["error"]=(
                     f"{type(outcome).__name__}:{outcome}"
                 )
+                logger.error(
+                    "Agent 子任务异常 user_id=%s task_id=%s "
+                    "exception_type=%s error=%s",
+                    user_id,
+                    task["task_id"],
+                    type(outcome).__name__,
+                    str(outcome)[:300],
+                )
                 continue
             task["result"] = outcome
             if outcome.get("truncated", False):
                 task["status"] = "incomplete"
             else:
                 task["status"] = "succeeded"
+
+            logger.info(
+                "Agent 子任务结束 user_id=%s task_id=%s status=%s "
+                "iterations_used=%s tool_calls=%s answer_chars=%s",
+                user_id,
+                task["task_id"],
+                task["status"],
+                outcome.get("iterations_used", 0),
+                ",".join(outcome.get("tool_calls", [])),
+                len(outcome.get("answer", "")),
+            )
 
     return [
         task_by_id[task["task_id"]]
