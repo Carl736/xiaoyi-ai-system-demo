@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from operator import add
 import asyncio
 import json
+import time
 from openai import APITimeoutError, APIError
 from app.core.llm_client import (
     client,
@@ -163,6 +164,7 @@ async def assemble_context(
         state:State,
         config:RunnableConfig,
 ):
+    context_started = time.perf_counter()
     # ---- 获取历史并拼接 messages ----
     # （重复代码的权衡：抽成公共函数是大重构，先接受重复，
     #  注释标明，未来可抽成 _build_messages()。）
@@ -308,6 +310,15 @@ async def assemble_context(
             "content": state["question"],
         }
     )
+    logger.info(
+        "LangGraph 上下文准备耗时 user_id=%s history_count=%s "
+        "memory_count=%s prompt_messages=%s elapsed_ms=%.1f",
+        state["user_id"],
+        len(history),
+        len(memories),
+        len(messages),
+        (time.perf_counter() - context_started) * 1000,
+    )
     return {
         "messages":messages
     }
@@ -345,6 +356,8 @@ async def call_model(
         async for chunk in iter_llm_stream_with_timeout(
             stream_request,
             timeout_seconds=LLM_RESPONSE_TIMEOUT_SECONDS,
+            operation="langgraph_agent",
+            round_number=iterations_used,
         ):
             # chunk 是完整的响应包，delta 是这一包新增的内容。
             delta = chunk.choices[0].delta

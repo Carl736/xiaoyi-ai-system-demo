@@ -1,6 +1,7 @@
 from typing import Optional, List
 import json
 import logging
+import time
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.service.agent_tool import (
     TOOLS,
@@ -140,6 +141,7 @@ async def run_agent_stream(
        "tool_calls": [...], "truncated": False}
         整轮结束，带完整答案和统计。
     """
+    context_started = time.perf_counter()
 
     # ---- 获取历史并拼接 messages ----
     # （重复代码的权衡：抽成公共函数是大重构，先接受重复，
@@ -292,6 +294,16 @@ async def run_agent_stream(
         }
     )
 
+    logger.info(
+        "Agent 上下文准备耗时 user_id=%s history_count=%s "
+        "memory_count=%s prompt_messages=%s elapsed_ms=%.1f",
+        user_id,
+        len(history),
+        len(memories),
+        len(messages),
+        (time.perf_counter() - context_started) * 1000,
+    )
+
     iterations_used = 0
     tool_calls_made = []
     completed_tool_names=[]
@@ -332,6 +344,8 @@ async def run_agent_stream(
             async for chunk in iter_llm_stream_with_timeout(
                 stream_request,
                 timeout_seconds=LLM_RESPONSE_TIMEOUT_SECONDS,
+                operation="handwritten_agent",
+                round_number=iterations_used,
             ):
                 delta = chunk.choices[0].delta
 

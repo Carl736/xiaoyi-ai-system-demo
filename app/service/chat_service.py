@@ -1,3 +1,5 @@
+import logging
+import time
 from typing import Optional, List
 from app.service.agent_task_synthesizer import synthesize_task_results
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +18,8 @@ from app.service.answer_cache import (
     is_question_cacheable,
     set_cached_answer,
 )
+
+logger = logging.getLogger(__name__)
 
 async def run_single_agent_task(
         question:str,
@@ -66,6 +70,13 @@ async def ask_question(
     2. 调用 Agent
     3. 返回最终答案
     """
+    total_started = time.perf_counter()
+    cache_lookup_ms = 0.0
+    planning_ms = 0.0
+    execution_ms = 0.0
+    synthesis_ms = 0.0
+    memory_ms = 0.0
+    cache_write_ms = 0.0
 
     # 可缓存问题先查 Redis。命中就直接返回，API 层仍会照常保存聊天记录。
     cache_key = None
@@ -75,24 +86,37 @@ async def ask_question(
             user_id=user_id,
             document_ids=document_ids,
         )
+        phase_started = time.perf_counter()
         cached_answer = await get_cached_answer(cache_key)
+        cache_lookup_ms = (time.perf_counter() - phase_started) * 1000
         if cached_answer is not None:
+            logger.info(
+                "Chat Service 阶段耗时 user_id=%s cache_hit=true "
+                "cache_lookup_ms=%.1f total_ms=%.1f",
+                user_id,
+                cache_lookup_ms,
+                (time.perf_counter() - total_started) * 1000,
+            )
             return cached_answer
 
     # 先把复合请求拆成任务，再按依赖关系执行。
     #规划器生成的任务列表：穿进去的是用户的原始问题
+    phase_started = time.perf_counter()
     planned_tasks = await plan_agent_tasks(
         question=question,
         document_ids=document_ids,
     )
+    planning_ms = (time.perf_counter() - phase_started) * 1000
 
     #调度器执行后的任务列表：拿到整份计划之后，并发执行已就绪的任务
+    phase_started = time.perf_counter()
     task_results = await execute_task_plan(
         tasks=planned_tasks,
         user_id=user_id,
         document_ids=document_ids,
         worker=run_single_agent_task,
     )
+    execution_ms = (time.perf_counter() - phase_started) * 1000
 
     # 判断是否全部任务都成功
     all_tasks_succeeded = all(
@@ -111,10 +135,12 @@ async def ask_question(
             answer = "这项任务未能完成，请稍后重试。"
     # 多道任务时，由汇总器合并各子任务结果。
     else:
+        phase_started = time.perf_counter()
         answer = await synthesize_task_results(
             original_question=question,
             task_results=task_results,
         )
+        synthesis_ms = (time.perf_counter() - phase_started) * 1000
 
     # 只有所有子任务成功完成时，才允许把总答案写进缓存。
     truncated = not all_tasks_succeeded
@@ -122,6 +148,7 @@ async def ask_question(
     memories=[]
     memory_added = False
     memory_processing_succeeded = True
+    phase_started = time.perf_counter()
     try:
         memories=await extract_user_memories(question)
         for memory in memories:
@@ -142,6 +169,8 @@ async def ask_question(
         await db.rollback()#撤销本次未提交的记忆写入
         print(f"抽取记忆失败，错误原因：{e}")
         memory_processing_succeeded = False
+    finally:
+        memory_ms = (time.perf_counter() - phase_started) * 1000
 
     # 记忆变化后本轮答案基于旧上下文生成；截断或记忆抽取失败的结果也不缓存。
     if (
@@ -151,7 +180,27 @@ async def ask_question(
         and memory_processing_succeeded
         and answer
     ):
+        phase_started = time.perf_counter()
         await set_cached_answer(cache_key, answer)
+        cache_write_ms = (time.perf_counter() - phase_started) * 1000
+
+    logger.info(
+        "Chat Service 阶段耗时 user_id=%s cache_hit=false "
+        "cache_lookup_ms=%.1f planning_ms=%.1f execution_ms=%.1f "
+        "synthesis_ms=%.1f memory_ms=%.1f cache_write_ms=%.1f "
+        "total_ms=%.1f task_count=%s truncated=%s answer_chars=%s",
+        user_id,
+        cache_lookup_ms,
+        planning_ms,
+        execution_ms,
+        synthesis_ms,
+        memory_ms,
+        cache_write_ms,
+        (time.perf_counter() - total_started) * 1000,
+        len(task_results),
+        truncated,
+        len(answer),
+    )
 
     return answer
 

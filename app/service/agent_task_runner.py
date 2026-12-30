@@ -1,6 +1,7 @@
 #任务调度器：按任务依赖分批执行
 import asyncio
 import logging
+import time
 from typing import Any,Awaitable,Callable,Dict,List,Optional
 from app.db.database import AsyncSessionLocal
 
@@ -20,6 +21,9 @@ async def run_one_planned_task(
         semaphore:asyncio.Semaphore,
 )->Dict[str,Any]:
     """执行一个已经就绪的任务，并把前置任务结果交给他"""
+    task_started = time.perf_counter()
+    semaphore_wait_ms = 0.0
+    worker_ms = 0.0
     dependency_sections=[]
 
     for dependency_id in task["depends_on"]:
@@ -40,15 +44,32 @@ async def run_one_planned_task(
                 + "\n\n".join(dependency_sections)
         )
 
-    async with semaphore:
-        #AsyncSessionLocal 每次都会创建独立数据库会话
-        async with AsyncSessionLocal() as task_db:
-            return await worker(
-                question=full_question,
-                user_id=user_id,
-                db=task_db,
-                document_ids=document_ids,
-            )
+    semaphore_started = time.perf_counter()
+    try:
+        async with semaphore:
+            semaphore_wait_ms = (time.perf_counter() - semaphore_started) * 1000
+            #AsyncSessionLocal 每次都会创建独立数据库会话
+            async with AsyncSessionLocal() as task_db:
+                worker_started = time.perf_counter()
+                try:
+                    return await worker(
+                        question=full_question,
+                        user_id=user_id,
+                        db=task_db,
+                        document_ids=document_ids,
+                    )
+                finally:
+                    worker_ms = (time.perf_counter() - worker_started) * 1000
+    finally:
+        logger.info(
+            "Agent 子任务耗时 user_id=%s task_id=%s "
+            "semaphore_wait_ms=%.1f worker_ms=%.1f total_ms=%.1f",
+            user_id,
+            task["task_id"],
+            semaphore_wait_ms,
+            worker_ms,
+            (time.perf_counter() - task_started) * 1000,
+        )
 async def execute_task_plan(
         tasks:List[Dict[str,Any]],
         user_id:int,

@@ -4,9 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.model.chat_history import ChatHistory
 from app.model.user_memory import UserMemory
 from app.model.chat_summary import ChatSummary
+import logging
 import json
+import time
 
 from app.core.llm_client import client
+
+logger = logging.getLogger(__name__)
 
 #短期记忆
 async def get_chat_history(
@@ -205,21 +209,29 @@ async def summary_process(
 已有摘要{previous_summary or "暂无旧摘要"}
 用户问答:{dialogue_text}
 """
-    response=await client.chat.completions.create(
-        model="deepseek-chat",
-        messages=[
-            {
-                "role":"system",
-                "content":"你是一个谨慎的用户摘要提取器，智能提取用户之前残留的信息并进行压缩"
-            },
-            {
-                "role":"user",
-                "content":prompt
-            },
-        ],
-        temperature=0,
+    model_started = time.perf_counter()
+    try:
+        response=await client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[
+                {
+                    "role":"system",
+                    "content":"你是一个谨慎的用户摘要提取器，智能提取用户之前残留的信息并进行压缩"
+                },
+                {
+                    "role":"user",
+                    "content":prompt
+                },
+            ],
+            temperature=0,
 
-    )
+        )
+    finally:
+        logger.info(
+            "短期摘要耗时 model_ms=%.1f dropped_rounds=%s",
+            (time.perf_counter() - model_started) * 1000,
+            len(cut_history),
+        )
     result=response.choices[0].message.content
 
     if not result or not result.strip():
