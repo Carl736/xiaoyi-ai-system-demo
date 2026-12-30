@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#faf9f6">
+<link rel="icon" type="image/svg+xml" href="/static/xiaoyi-mark.svg">
 <title>小奕 · 教材学习空间</title>
 <style>
 :root {
@@ -34,9 +35,9 @@ button:disabled { opacity: .55; cursor: progress; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 9px 25px; }
 .brand-mark, .mobile-mark {
   display: grid; place-items: center; width: 31px; height: 31px; flex: 0 0 31px;
-  border-radius: 50%; background: var(--accent-soft); color: var(--accent);
-  font: 16px Georgia, "Songti SC", serif;
+  border-radius: 30%; overflow: hidden;
 }
+.brand-mark img, .mobile-mark img, .assistant-mark img { display: block; width: 100%; height: 100%; }
 .brand-name { font-size: 14px; font-weight: 650; letter-spacing: -.035em; }
 .brand-caption { margin-top: 2px; color: #8c887f; font-size: 10px; }
 .nav { display: grid; gap: 4px; }
@@ -128,7 +129,7 @@ button:disabled { opacity: .55; cursor: progress; }
 }
 .message.assistant { padding: 0 2px; }
 .message-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: #514b43; font-size: 10.5px; font-weight: 650; }
-.assistant-mark { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 12px Georgia, serif; }
+.assistant-mark { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 30%; overflow: hidden; }
 .answer { color: #36332d; font-size: 12.5px; line-height: 1.82; overflow-wrap: anywhere; }
 .answer p { margin: 0 0 10px; }
 .answer h2, .answer h3 { margin: 17px 0 7px; color: #292722; font-size: 14px; font-weight: 650; }
@@ -268,13 +269,13 @@ button:disabled { opacity: .55; cursor: progress; }
 </style></head>
 <body>
 <div class="app"><aside class="sidebar">
-  <div class="brand"><span class="brand-mark">奕</span><div><div class="brand-name">小奕学习空间</div><div class="brand-caption">按你的教材，学自己的方法</div></div></div>
+  <div class="brand"><span class="brand-mark"><img src="/static/xiaoyi-mark.svg" alt=""></span><div><div class="brand-name">小奕学习空间</div><div class="brand-caption">按你的教材，学自己的方法</div></div></div>
   <nav class="nav"><button class="nav-button primary" id="newChat">＋　开启新对话</button><button class="nav-button" id="openLibrary">▤　我的教材 <span class="nav-count" id="docCount">0</span></button><button class="nav-button" id="sidebarUpload">↑　上传教材 PDF</button></nav>
   <div class="side-section-title">最近提问 <span id="historyCount"></span></div><div class="history" id="history"><div class="history-empty">登录后查看最近提问</div></div>
   <div class="side-note"><div class="side-note-title">教材驱动的学习助手</div><div class="side-note-copy">结合你选择的教材回答。关键结论请回到原文核对。</div></div>
-  <div class="account"><div class="avatar" id="avatar">奕</div><div class="account-info"><div class="account-name" id="accountName">访客</div><div class="account-state" id="accountState">登录以同步教材与对话</div></div><button class="account-action" id="accountAction">登录</button></div>
+  <div class="account"><div class="avatar" id="avatar">访</div><div class="account-info"><div class="account-name" id="accountName">访客</div><div class="account-state" id="accountState">登录以同步教材与对话</div></div><button class="account-action" id="accountAction">登录</button></div>
 </aside><main class="main">
-  <header class="topbar"><div class="mobile-brand"><span class="mobile-mark">奕</span>小奕学习空间</div><div class="breadcrumb"><strong>小奕</strong><span class="breadcrumb-dot"></span><span>教材学习助手</span></div><div class="top-actions"><button class="top-button" id="scopeButton">本轮教材 <span class="scope-badge" id="scopeCount">全部</span></button><button class="top-button strong" id="topUpload">＋ 上传教材</button><button class="top-button" id="profileOpen">账号</button></div></header>
+  <header class="topbar"><div class="mobile-brand"><span class="mobile-mark"><img src="/static/xiaoyi-mark.svg" alt=""></span>小奕学习空间</div><div class="breadcrumb"><strong>小奕</strong><span class="breadcrumb-dot"></span><span>教材学习助手</span></div><div class="top-actions"><button class="top-button" id="scopeButton">本轮教材 <span class="scope-badge" id="scopeCount">全部</span></button><button class="top-button strong" id="topUpload">＋ 上传教材</button><button class="top-button" id="profileOpen">账号</button></div></header>
   <section class="content"><div class="welcome" id="welcome">
     <div class="welcome-kicker">小奕 · 教材学习空间</div><h1>今天想从哪里开始？</h1>
     <p class="welcome-sub">围绕你自己的教材，把概念、例题和解题步骤学清楚。</p>
@@ -456,7 +457,8 @@ function addMessage(role,text){
   const article=document.createElement("article");article.className="message "+role;
   if(role==="assistant"){
     const heading=document.createElement("div"),mark=document.createElement("span"),answer=document.createElement("div");
-    heading.className="message-head";mark.className="assistant-mark";mark.textContent="奕";
+    heading.className="message-head";mark.className="assistant-mark";
+    const logo=document.createElement("img");logo.src="/static/xiaoyi-mark.svg";logo.alt="";mark.append(logo);
     heading.append(mark,document.createTextNode("小奕"));answer.className="answer";
     answer.innerHTML=renderMarkdown(text);article.append(heading,answer);
   }else article.textContent=text;

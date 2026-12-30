@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="base" x1="5" y1="3" x2="61" y2="63" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#39313A"/>
+      <stop offset="1" stop-color="#20232C"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="18" y1="13" x2="46" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE2B0"/>
+      <stop offset=".52" stop-color="#F4AB76"/>
+      <stop offset="1" stop-color="#D86F55"/>
+    </linearGradient>
+  </defs>
+  <rect x=".5" y=".5" width="63" height="63" rx="19" fill="url(#base)" stroke="#FFFFFF" stroke-opacity=".14"/>
+  <!-- A rising glint, with the fountain strokes forming the lower rhythm of 奕. -->
+  <path d="M34 7.5c.85 3.8 2.5 5.45 6.3 6.3-3.8.85-5.45 2.5-6.3 6.3-.85-3.8-2.5-5.45-6.3-6.3 3.8-.85 5.45-2.5 6.3-6.3Z" fill="#FFE6B7"/>
+  <path d="M15.5 26.8c10.3-4.8 24.4-5.7 34-3-11.7-.3-22 1.6-34 5.1Z" fill="url(#flow)"/>
+  <path d="M30.5 50c-5.3-6.8-11.8-11-19-14 8.8 1.5 16.5 5.5 21.7 12.3L30.5 50Z" fill="url(#flow)"/>
+  <path d="M27.1 54.7c6.7-8.4 10.2-18 7.1-29.7 6.9 7.9 7.1 17.8 1 26.3l-8.1 3.4Z" fill="url(#flow)"/>
+  <path d="M32.5 52c5.5-8 12-14 20-18-6 6.5-8.5 14-16.5 18l-7 3 3.5-3Z" fill="url(#flow)"/>
+</svg>
