@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import threading#导入线程锁，服务可能同时收到多个请求，锁用来保护模型加载和模型推理，避免多个请求同时创建模型占用额外内存
+import time
 from typing import Any
 
 logger=logging.getLogger(__name__)
@@ -35,6 +36,10 @@ def _rerank_sync(
         top_k:int
 )->list[dict]:
     """同步执行模型打分；外层会把它放在工作线程，不会占用异步主流程"""
+    started_at = time.perf_counter()
+    model_access_ms = 0.0
+    lock_wait_ms = 0.0
+    predict_ms = 0.0
 
     #从候选中筛，满足三个条件：必须是字典、text是字符串、不为空
     usable_candidates = [
@@ -49,7 +54,11 @@ def _rerank_sync(
         return []
 
     try:
-        model=_get_model()
+        phase_started = time.perf_counter()
+        try:
+            model = _get_model()
+        finally:
+            model_access_ms = (time.perf_counter() - phase_started) * 1000
 
         #对每一对 “问题，候选文本”分别判断相关性
         pairs=[
@@ -59,12 +68,18 @@ def _rerank_sync(
 
         #推理使用锁，同一时间只让一个请求执行模型推理
         #避免多个请求一起跑模型时增加内存压力
+        lock_started = time.perf_counter()
         with _model_lock:
-            scores=model.predict(
-                pairs,
-                batch_size=2,#每批最多处理两对，降低内存阈值
-                show_progress_bar=False#不在服务日志里输出进度条
-            )
+            lock_wait_ms = (time.perf_counter() - lock_started) * 1000
+            predict_started = time.perf_counter()
+            try:
+                scores = model.predict(
+                    pairs,
+                    batch_size=2,#每批最多处理两对，降低内存阈值
+                    show_progress_bar=False#不在服务日志里输出进度条
+                )
+            finally:
+                predict_ms = (time.perf_counter() - predict_started) * 1000
             ranked=[]
 
             #候选和分数匹配
@@ -77,12 +92,27 @@ def _rerank_sync(
                 reverse=True
             )
 
+            logger.info(
+                "BGE 重排内部耗时 candidates=%s model_access_ms=%.1f "
+                "lock_wait_ms=%.1f predict_ms=%.1f worker_total_ms=%.1f",
+                len(usable_candidates),
+                model_access_ms,
+                lock_wait_ms,
+                predict_ms,
+                (time.perf_counter() - started_at) * 1000,
+            )
             return ranked[:top_k]
     except Exception as exc:
 
         logger.warning(
-            "Reranker 执行失败，回退RRF排名，异常类型%s",
+            "Reranker 执行失败，回退RRF排名，异常类型=%s "
+            "model_access_ms=%.1f lock_wait_ms=%.1f predict_ms=%.1f "
+            "worker_total_ms=%.1f",
             type(exc).__name__,
+            model_access_ms,
+            lock_wait_ms,
+            predict_ms,
+            (time.perf_counter() - started_at) * 1000,
         )
         return [dict(item) for item in candidates[:top_k]]
 
@@ -99,12 +129,20 @@ async def rerank_candidates(
     if top_k==0 or not question.strip():
         return []
 
-    return await asyncio.to_thread(
-        _rerank_sync,
-        question,
-        candidates,
-        top_k
-    )
+    started_at = time.perf_counter()
+    try:
+        return await asyncio.to_thread(
+            _rerank_sync,
+            question,
+            candidates,
+            top_k,
+        )
+    finally:
+        logger.info(
+            "BGE 重排异步等待耗时 candidates=%s elapsed_ms=%.1f",
+            len(candidates),
+            (time.perf_counter() - started_at) * 1000,
+        )
 
 
 

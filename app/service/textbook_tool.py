@@ -1,4 +1,6 @@
 # app/service/textbook_tool.py
+import logging
+import time
 from typing import Optional,List,Dict,Any
 from sqlalchemy import select
 from app.utils.embedding import get_embedding
@@ -12,6 +14,8 @@ from app.service.document_service import (
 from app.model.document import Document, DocumentChunk, DocumentStatus
 from app.vectorstore.BM25_db import bm25_store,rrf_fuse
 from app.vectorstore.reranker import rerank_candidates
+
+logger = logging.getLogger(__name__)
 SIMILARITY_THRESHOLD=0.25
 
 
@@ -188,77 +192,158 @@ async def textbook_search(
         4. 返回教材片段
         """
 
-    #权限验证
-    if document_ids:
-        #从Postsql中查询用户真正需要的教材
-        documents=await get_user_documents_by_document_ids(
-            db=db,
-            user_id=user_id,
-            document_ids=document_ids,
-        )
+    total_started = time.perf_counter()
+    stage_ms = {
+        "permission": 0.0,
+        "embedding": 0.0,
+        "vector": 0.0,
+        "bm25": 0.0,
+        "rrf": 0.0,
+        "rerank": 0.0,
+    }
+    document_count = 0
+    vector_count = 0
+    bm25_count = 0
+    fused_count = 0
+    returned_count = 0
+    outcome = "ok"
 
-        found_ids={
-            document.document_id
-            for document in documents
-        }
-        #用户请求访问的教材
-        requested_ids=set(document_ids)
+    try:
+        # 权限验证
+        if document_ids:
+            phase_started = time.perf_counter()
+            try:
+                documents = await get_user_documents_by_document_ids(
+                    db=db,
+                    user_id=user_id,
+                    document_ids=document_ids,
+                )
+                document_count = len(documents)
 
-        #两者不一致，说明用户请求了没有权限访问的教材
-        if found_ids!=requested_ids:
-            unauthorized_ids=requested_ids-found_ids
+                found_ids = {
+                    document.document_id
+                    for document in documents
+                }
+                requested_ids = set(document_ids)
 
-            raise PermissionError(
-                f"无权访问教材：{unauthorized_ids}"
+                if found_ids != requested_ids:
+                    unauthorized_ids = requested_ids - found_ids
+                    raise PermissionError(
+                        f"无权访问教材：{unauthorized_ids}"
+                    )
+            finally:
+                stage_ms["permission"] = (
+                    time.perf_counter() - phase_started
+                ) * 1000
+
+        # 问题转向量
+        phase_started = time.perf_counter()
+        try:
+            query_vector = get_embedding(question)
+        finally:
+            stage_ms["embedding"] = (
+                time.perf_counter() - phase_started
+            ) * 1000
+
+        candidate_k = max(10, top_k)
+
+        # 向量检索；计时包含 FAISS 调用和 metadata 过滤处理
+        phase_started = time.perf_counter()
+        try:
+            docs = vector_store.search(
+                query_vector=query_vector,
+                top_k=candidate_k,
+                user_id=user_id,
+                document_ids=document_ids,
+                threshold=threshold,
             )
-    #问题->向量
-    query_vector=get_embedding(question)
+            vector_count = len(docs)
+        finally:
+            stage_ms["vector"] = (
+                time.perf_counter() - phase_started
+            ) * 1000
 
-    #2.FAISS检索
-    candidate_k=max(10,top_k)
+        # BM25 关键词检索
+        phase_started = time.perf_counter()
+        try:
+            bm25_docs = bm25_store.search(
+                question=question,
+                user_id=user_id,
+                document_ids=document_ids,
+                top_k=candidate_k,
+            )
+            bm25_count = len(bm25_docs)
+        finally:
+            stage_ms["bm25"] = (
+                time.perf_counter() - phase_started
+            ) * 1000
 
-    docs=vector_store.search(
-        query_vector=query_vector,
-        top_k=candidate_k,
-        user_id=user_id,
-        document_ids=document_ids,
-        threshold=threshold,
-    )
-    #bm25检索
-    bm25_docs=bm25_store.search(
-        question=question,
-        user_id=user_id,
-        document_ids=document_ids,
-        top_k=candidate_k
-    )
-    #3没找到
-    if not docs and not bm25_docs:
-        return []
-    #RRF把两路结果合并，最多保留candidate_k个候选
-    fused_docs=rrf_fuse(
-        vector_results=docs,
-        bm25_results=bm25_docs,
-        top_k=candidate_k,
-    )
+        if not docs and not bm25_docs:
+            return []
 
-    #CrossEncoder对“问题-候选文本”重新打分，最后只给Agent top k条
+        # RRF 合并两路候选
+        phase_started = time.perf_counter()
+        try:
+            fused_docs = rrf_fuse(
+                vector_results=docs,
+                bm25_results=bm25_docs,
+                top_k=candidate_k,
+            )
+            fused_count = len(fused_docs)
+        finally:
+            stage_ms["rrf"] = (
+                time.perf_counter() - phase_started
+            ) * 1000
 
-    reranked_docs=await rerank_candidates(
-        question=question,
-        candidates=fused_docs,
-        top_k=top_k,
-    )
+        # BGE CrossEncoder 重排
+        phase_started = time.perf_counter()
+        try:
+            reranked_docs = await rerank_candidates(
+                question=question,
+                candidates=fused_docs,
+                top_k=top_k,
+            )
+            returned_count = len(reranked_docs)
+        finally:
+            stage_ms["rerank"] = (
+                time.perf_counter() - phase_started
+            ) * 1000
 
-    results=[]
-    for doc in reranked_docs:
-        results.append({
-            "chunk_id": doc.get("chunk_id"),
-            "text": doc["text"],
-            "page": doc["page"],
-            "source": doc.get("source"),
-            "document_id": doc.get("document_id"),
-            "score": doc.get("rrf_score"),
-            "rerank_score":doc.get("rerank_score")
-        })
+        results = []
+        for doc in reranked_docs:
+            results.append({
+                "chunk_id": doc.get("chunk_id"),
+                "text": doc["text"],
+                "page": doc["page"],
+                "source": doc.get("source"),
+                "document_id": doc.get("document_id"),
+                "score": doc.get("rrf_score"),
+                "rerank_score": doc.get("rerank_score"),
+            })
 
-    return results
+        return results
+    except BaseException as error:
+        outcome = type(error).__name__
+        raise
+    finally:
+        logger.info(
+            "教材检索分段耗时 user_id=%s total_ms=%.1f "
+            "permission_ms=%.1f embedding_ms=%.1f vector_ms=%.1f "
+            "bm25_ms=%.1f rrf_ms=%.1f rerank_wait_ms=%.1f "
+            "documents=%s vector_candidates=%s bm25_candidates=%s "
+            "fused_candidates=%s returned=%s outcome=%s",
+            user_id,
+            (time.perf_counter() - total_started) * 1000,
+            stage_ms["permission"],
+            stage_ms["embedding"],
+            stage_ms["vector"],
+            stage_ms["bm25"],
+            stage_ms["rrf"],
+            stage_ms["rerank"],
+            document_count,
+            vector_count,
+            bm25_count,
+            fused_count,
+            returned_count,
+            outcome,
+        )
