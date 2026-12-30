@@ -1,11 +1,11 @@
 #任务规划器：让Agent在执行工具前先把用户的复合请求拆成有编号
 #有依赖关系的子任务
-
+import re
 import json
 from typing import Any,Dict,List,Optional,Set
 
 from app.core.llm_client import client
-from app.service.agent_tool import TOOLS
+from app.service.agent_tool import TOOLS,is_page_only_lookup
 
 MAX_PLANNED_TASK=10#一次最多接受十个规划任务，防止模型把计划拆的过大
 
@@ -132,7 +132,28 @@ async def plan_agent_tasks(
     """将用户的复合请求拆成子任务，并校验计划"""
     has_selected_textbooks=bool(document_ids)#是否选择了教材
     available_tool_names=sorted(get_available_tool_names())#把工具名排序，方便稳定传给模型
+    normalized_question = re.sub(r"\s+", "", question.lower())#问题转小写并删除空白
+    explicit_pages = re.findall(r"第(\d+)页", normalized_question)#找出“第数字页”里的数字
 
+    normalized_question = re.sub(r"\s+", "", question.lower())
+    explicit_pages = re.findall(r"第(\d+)页", normalized_question)
+
+    is_multi_page_lookup = (
+            len(set(explicit_pages)) > 1
+            and is_page_only_lookup(question)
+    )
+
+    if is_multi_page_lookup:
+        return validate_task_plan({
+            "tasks": [
+                {
+                    "task_id": "t1",
+                    "question": question,
+                    "depends_on": [],
+                    "tool_hints": ["get_textbook_pages"],
+                }
+            ]
+        })
     response = await client.chat.completions.create(
             model="deepseek-chat",
             temperature=0,

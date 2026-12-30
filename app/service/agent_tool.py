@@ -165,14 +165,73 @@ TOOLS = [
 ]
 
 
-#根据用户问题和本次指定的教材，整理出后端认为必须调用的工具名称
+PAGE_READ_INTENTS = (
+    "原文",
+    "核对",
+    "读取",
+    "阅读",
+    "概括",
+    "总结",
+    "说明",
+    "解释",
+    "讲什么",
+    "写什么",
+    "内容",
+    "查看",
+    "看一下",
+    "看下",
+    "告诉我",
+)
+
+OUTSIDE_PAGE_SEARCH_INTENTS = (
+    "其他页",
+    "其他页面",
+    "其他章节",
+    "其他部分",
+    "其他内容",
+    "其他位置",
+    "整本教材",
+    "全书",
+    "全文",
+    "这些页以外",
+    "指定页以外",
+    "页之外",
+)
+
+#比如“读取第 13807 页和第 13809 页”会返回 True；“读取第 13807 页，再搜索其他章节的相关内容”会返回 False。
+def is_page_only_lookup(question:str)->bool:
+    """判断用户是否只要求处理明确指定的教材页"""
+    normalized_question = re.sub(r"\s+", "", question.lower())
+    has_explicit_page = re.search(
+        r"第\d+页",
+        normalized_question,
+    ) is not None
+
+    asks_about_page_content = any(
+        phrase in normalized_question
+        for phrase in PAGE_READ_INTENTS
+    )
+
+    asks_beyond_pages = any(
+        phrase in normalized_question
+        for phrase in OUTSIDE_PAGE_SEARCH_INTENTS
+    )
+
+    return (
+            has_explicit_page
+            and asks_about_page_content
+            and not asks_beyond_pages
+    )
+
+#明确要求读取/核对具体页码时，后端要求get_textbook_search
+#没有指定具体页码的普通教材问题。仍要求textbook_search
 def get_required_tool_names(
-        question:str,
-        document_ids:Optional[List[str]],
-)->List[str]:
+    question: str,
+    document_ids: Optional[List[str]],
+) -> List[str]:
     """根据问题和教材范围，列出本题必须调用的工具。"""
-    required_tool_names=[]
-    normalized_question=re.sub(r"\s+","",question.lower())#去掉问题里的空白
+    required_tool_names = []
+    normalized_question = re.sub(r"\s+", "", question.lower())
 
     calculation_phrases = (
         "计算一下",
@@ -191,24 +250,28 @@ def get_required_tool_names(
         "化简表达式",
     )
 
-    ask_for_calculation=any(
+    ask_for_calculation = any(
         phrase in normalized_question
         for phrase in calculation_phrases
-    )#有关键词就返回True
+    )
 
     has_arithmetic_expression = re.search(
         r"\d+(?:\.\d+)?(?:\+|-|\*|/|×|÷|\^)\d+(?:\.\d+)?",
         normalized_question,
-    ) is not None  # 查找“数字 + 运算符 + 数字”的形式。
+    ) is not None
 
     is_calculation = ask_for_calculation or has_arithmetic_expression
+
+    page_only_lookup = is_page_only_lookup(question)
+
     explicit_textbook_request = any(
         phrase in normalized_question
         for phrase in ("教材", "课本", "页码", "原文", "引用", "书中")
     )
 
-    # 选了教材时，知识问答仍必须检索；纯计算题只有明确要求教材依据时才检索。
-    if document_ids and (not is_calculation or explicit_textbook_request):
+    if page_only_lookup:
+        required_tool_names.append("get_textbook_pages")
+    elif document_ids and (not is_calculation or explicit_textbook_request):
         required_tool_names.append("textbook_search")
 
     if is_calculation:
@@ -393,6 +456,18 @@ def validate_tool_call_batch(
     )
 
     prepared_calls = prepare_tool_call_batch(tool_calls)
+
+    #后端兜底：即使模型没听提示/额外规划了textbook_search 执行器也会把它作为校验失败跳过，避免真的跑一次检索
+    if is_page_only_lookup(question):
+        for prepared_call in prepared_calls:
+            if (
+                prepared_call["tool_name"] == "textbook_search"
+                and prepared_call["validation_error"] is None
+            ):
+                prepared_call["validation_error"] = (
+                    "这是用户指定页码的直接读取请求，不要调用 textbook_search。"
+                    "请把所有指定页码合并到一次 get_textbook_pages 调用。"
+                )
 
     missing_required_tool_names = get_missing_required_tool_names(
         required_tool_names=required_tool_names,
