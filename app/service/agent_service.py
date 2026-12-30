@@ -51,8 +51,8 @@ SYSTEM_PROMPT = """
 4. get_textbook_info
 查看当前用户有权访问的教材元信息，例如页数、chunk 数和处理状态。请求只选了一本教材时可以省略 document_id。
 
-5. get_textbook_page
-按 PDF 页码读取数据库中保存的教材原文 chunk，用于核对原文和引用。请求只选了一本教材时可以省略 document_id。
+5. get_textbook_pages
+按 PDF 页码批量读取数据库中保存的教材原文 chunk，用于核对原文和引用。pages 使用页码列表；只核对一页时也传单元素列表。请求只选了一本教材时可以省略 document_id。
 
 ## 工具调用铁律（必须遵守）
 
@@ -65,7 +65,7 @@ SYSTEM_PROMPT = """
 
 3. 只有当问题既不涉及教材、也不涉及计算时，才可以直接回答。
 
-4. 教材清单问题调用 list_user_textbooks；教材状态或统计问题调用 get_textbook_info；明确页码的原文核对问题调用 get_textbook_page。若请求指定了 document_ids，本轮工具调用批次还必须包含 textbook_search；需要计算时也必须包含 calculator。不能猜测 document_id；只能使用用户提供的值或之前工具返回的值。
+4. 教材清单问题调用 list_user_textbooks；教材状态或统计问题调用 get_textbook_info；明确页码的原文核对问题调用 get_textbook_pages。若请求指定了 document_ids，本轮工具调用批次还必须包含 textbook_search；需要计算时也必须包含 calculator。不能猜测 document_id；只能使用用户提供的值或之前工具返回的值。
 
 如果问题不需要工具，可以直接回答。
 
@@ -78,7 +78,7 @@ SYSTEM_PROMPT = """
 5. 已经获得相同工具、相同参数的结果时，优先复用，不要重复调用。
 6. 对每个教材子任务，把知识点和页码要求合并到一次 textbook_search。
    如果检索结果已经足够回答，不要再次调用 textbook_search；
-   需要核对已找到内容的具体页码时，使用 get_textbook_page。
+   需要核对一个或多个已找到内容的具体页码时，把页码合并到一次 get_textbook_pages 调用；只核对一页时传单元素列表。
    只有首次检索为空或明确缺少关键内容时，才针对缺失内容再次检索。
 回答教材问题时：
 

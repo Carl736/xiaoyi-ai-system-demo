@@ -3,7 +3,7 @@ import re
 from typing import Dict, Any, Optional, List,Callable
 from app.service.textbook_tool import (
     get_textbook_info,
-    get_textbook_page,
+    get_textbook_pages,
     list_user_textbooks,
     textbook_search,
     SIMILARITY_THRESHOLD,
@@ -133,8 +133,12 @@ TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "get_textbook_page",
-            "description": "按 PDF 页码读取数据库中的教材原文 chunk，用于核对页码、引用或原文。当前请求只选择一本教材时可省略 document_id。",
+            "name": "get_textbook_pages",
+            "description": (
+                "一次读取指定教材的多个 PDF 页码原文，用于批量核对引用或页码。"
+                "pages 必须是 1 到 10 个大于 0 的整数。"
+                "当前请求只选择一本教材时可省略 document_id。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -142,19 +146,22 @@ TOOLS = [
                         "type": "string",
                         "description": "教材 UUID；可从用户消息或之前的工具结果中取得。",
                     },
-                    "page": {
-                        "type": "integer",
-                        "description": "PDF 页码，从 1 开始。",
+                    "pages": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                        },
+                        "description": "需要读取的 PDF 页码列表，最多 10 页。",
                     },
-                    "limit": {
+                    "limit_per_page": {
                         "type": "integer",
-                        "description": "最多返回 10 个 chunk，默认 10。",
+                        "description": "每页每本教材最多返回的 chunk 数，范围 1 到 10，默认 10。",
                     },
                 },
-                "required": ["page"],
+                "required": ["pages"],
             },
         },
-    }
+    },
 ]
 
 
@@ -274,6 +281,7 @@ def validate_tool_arguments(tool_name, arguments):
     type_mapping = {
         "string": str,
         "integer": int,
+        "array": list,
     }
     for name, value in arguments.items():
         field_schema = properties.get(name)
@@ -451,14 +459,14 @@ async def execute_tool(
             allowed_document_ids=document_ids,
         )
 
-    if tool_name == "get_textbook_page":
-        return await get_textbook_page(
-            page=arguments["page"],
+    if tool_name == "get_textbook_pages":
+        return await get_textbook_pages(
+            pages=arguments["pages"],
             user_id=user_id,
             db=db,
             document_id=arguments.get("document_id"),
             allowed_document_ids=document_ids,
-            limit=arguments.get("limit", 10),
+            limit_per_page=arguments.get("limit_per_page", 10),
         )
 
 
