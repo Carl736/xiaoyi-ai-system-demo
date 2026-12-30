@@ -9,7 +9,11 @@ logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_SUBTASKS=3 #并发上限和worker类型：最多同时跑三道子任务
 
+MAX_TASK_ATTEMPTS=2#设定尝试上限
+
 AgentTaskWorker=Callable[...,Awaitable[Dict[str,Any]]]
+
+
 
 
 async def run_one_planned_task(
@@ -86,6 +90,9 @@ async def execute_task_plan(
 
     if len(task_by_id) != len(tasks):
         raise ValueError("任务计划中存在重复task_id")
+    for task in task_by_id.values():
+        task.setdefault("attempt_count",0)
+        task.setdefault("last_result",None)
 
     semaphore=asyncio.Semaphore(MAX_PARALLEL_SUBTASKS)
 
@@ -101,6 +108,7 @@ async def execute_task_plan(
             break
         #前置任务失败或者没完成时，下游任务不能安全执行
         for task in pending_tasks:
+
             failed_dependencies = [
                 dependency_id
                 for dependency_id in task["depends_on"]
@@ -137,6 +145,7 @@ async def execute_task_plan(
         current_batch=ready_tasks[:MAX_PARALLEL_SUBTASKS]
         for task in current_batch:
             task["status"]="running"
+            task["attempt_count"]+=1
 
         #gather并发运行并收集各自结果
         outcomes=await asyncio.gather(
@@ -155,42 +164,90 @@ async def execute_task_plan(
         )
 
         #把每个结果放回它所属的任务
-        for task,outcome in zip(current_batch,outcomes):
-            #抛异常的任务标记失败并记录错误
-            if isinstance(outcome,asyncio.CancelledError):
+        for task, outcome in zip(current_batch, outcomes):
+            if isinstance(outcome, asyncio.CancelledError):
                 raise outcome
 
-            if isinstance(outcome,BaseException):
-                task["status"]="failed"
-                task["error"]=(
-                    f"{type(outcome).__name__}:{outcome}"
-                )
-                logger.error(
-                    "Agent 子任务异常 user_id=%s task_id=%s "
-                    "exception_type=%s error=%s",
-                    user_id,
-                    task["task_id"],
-                    type(outcome).__name__,
-                    str(outcome)[:300],
-                )
+            attempt_count = task["attempt_count"]
+
+            #如果是异常：准备重试或最终判失败
+            if isinstance(outcome, BaseException):
+                error_message = (
+                    f"{type(outcome).__name__}: {outcome}"
+                )#可能得到：TimeoutError: model request timed out
+
+                task["error"] = error_message
+
+                #还有重试机会：把任务放回等待队列
+                if attempt_count < MAX_TASK_ATTEMPTS:
+                    task["status"] = "pending"
+                    task["result"] = None
+
+                    logger.warning(
+                        "Agent 子任务失败，准备重试 user_id=%s task_id=%s "
+                        "attempt=%s max_attempts=%s error=%s",
+                        user_id,
+                        task["task_id"],
+                        attempt_count,
+                        MAX_TASK_ATTEMPTS,
+                        str(outcome)[:300],
+                    )
+                #如果没有重试机会，标记最终失败
+                else:
+                    task["status"] = "failed"
+                    task["result"] = task.get("last_result")
+
+                    logger.error(
+                        "Agent 子任务重试耗尽 user_id=%s task_id=%s "
+                        "attempts=%s error=%s",
+                        user_id,
+                        task["task_id"],
+                        attempt_count,
+                        str(outcome)[:300],
+                    )
+                #对当前for说：“这项已经按异常处理完了，继续处理本批下一项任务”
                 continue
+            #结果不是异常，先存下正常返回值
             task["result"] = outcome
+
+            #看答案是否被截断
             if outcome.get("truncated", False):
-                task["status"] = "incomplete"
+                #保存当前不完整答案，就算下一次异常，仍能保留这次拿到的部分答案
+                task["last_result"] = outcome
+
+                #如果不完整但还有一次机会：那就清掉当前结果，准备重试
+                if attempt_count < MAX_TASK_ATTEMPTS:
+                    task["status"] = "pending"
+                    task["result"] = None
+                    task["error"] = "任务结果不完整，准备重试"
+
+                    logger.warning(
+                        "Agent 子任务结果不完整，准备重试 "
+                        "user_id=%s task_id=%s attempt=%s max_attempts=%s",
+                        user_id,
+                        task["task_id"],
+                        attempt_count,
+                        MAX_TASK_ATTEMPTS,
+                    )
+                #第二次仍然不完整：标记未完成
+                else:
+                    task["status"] = "incomplete"
+                    task["error"] = "达到最大尝试次数，任务仍未完整"
             else:
                 task["status"] = "succeeded"
+                task["error"] = None
 
             logger.info(
                 "Agent 子任务结束 user_id=%s task_id=%s status=%s "
-                "iterations_used=%s tool_calls=%s answer_chars=%s",
+                "attempt=%s iterations_used=%s tool_calls=%s answer_chars=%s",
                 user_id,
                 task["task_id"],
                 task["status"],
+                attempt_count,
                 outcome.get("iterations_used", 0),
                 ",".join(outcome.get("tool_calls", [])),
                 len(outcome.get("answer", "")),
             )
-
     return [
         task_by_id[task["task_id"]]
         for task in tasks

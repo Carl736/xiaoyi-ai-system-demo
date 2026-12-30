@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#faf9f6">
+<title>小奕 · 教材学习空间</title>
+<style>
+:root {
+  --page: #faf9f6;
+  --sidebar: #f3f2ee;
+  --paper: #fffefc;
+  --ink: #292722;
+  --muted: #827e75;
+  --line: #e6e2da;
+  --accent: #c66a49;
+  --accent-dark: #a95134;
+  --accent-soft: #f6ece6;
+  --shadow: 0 22px 70px rgba(40, 34, 27, .12);
+}
+* { box-sizing: border-box; }
+html { color-scheme: light; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.58 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .55; cursor: progress; }
+.app { min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.sidebar {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column;
+  padding: 21px 13px 13px; background: var(--sidebar); border-right: 1px solid #e8e5de;
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 9px 25px; }
+.brand-mark, .mobile-mark {
+  display: grid; place-items: center; width: 31px; height: 31px; flex: 0 0 31px;
+  border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+  font: 16px Georgia, "Songti SC", serif;
+}
+.brand-name { font-size: 14px; font-weight: 650; letter-spacing: -.035em; }
+.brand-caption { margin-top: 2px; color: #8c887f; font-size: 10px; }
+.nav { display: grid; gap: 4px; }
+.nav-button {
+  min-height: 39px; width: 100%; display: flex; align-items: center; gap: 10px;
+  border: 0; border-radius: 9px; padding: 0 10px; background: transparent; color: #5b5851;
+  text-align: left; font-size: 12px; transition: background .16s, color .16s;
+}
+.nav-button:hover, .nav-button:focus-visible { background: #e9e7e1; color: var(--ink); outline: 0; }
+.nav-button.primary { background: #eae8e2; color: #38352f; font-weight: 600; }
+.nav-button.primary:hover { background: #e3e0d8; }
+.nav-icon { width: 18px; color: #777168; text-align: center; font-size: 15px; }
+.nav-count { margin-left: auto; color: #969188; font-size: 10px; }
+.side-section-title {
+  display: flex; justify-content: space-between; margin: 27px 10px 8px;
+  color: #8b867d; font-size: 9px; font-weight: 700; letter-spacing: .1em;
+}
+.history { overflow: auto; }
+.history-item {
+  display: block; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  border: 0; border-radius: 8px; padding: 8px 10px; background: transparent;
+  color: #59564f; text-align: left; font-size: 11px;
+}
+.history-item:hover { background: #e9e7e1; }
+.history-empty { padding: 8px 10px; color: #969188; font-size: 10px; }
+.side-note { margin-top: 13px; padding: 12px 10px; border-top: 1px solid #e3e0d8; }
+.side-note-title { color: #4d4942; font-size: 10px; font-weight: 600; }
+.side-note-copy { margin-top: 3px; color: #89847b; font-size: 9px; }
+.account { display: flex; align-items: center; gap: 9px; margin-top: auto; padding: 13px 5px 2px; border-top: 1px solid #e2dfd8; }
+.avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: #e9e5de; color: #645e54; font-size: 11px; font-weight: 650; }
+.account-info { min-width: 0; flex: 1; }
+.account-name { overflow: hidden; color: #38352f; font-size: 10.5px; font-weight: 650; text-overflow: ellipsis; }
+.account-state { color: #8b867d; font-size: 9px; }
+.account-action { border: 0; border-radius: 7px; padding: 6px 8px; background: transparent; color: #6d685f; font-size: 10px; }
+.account-action:hover { background: #e9e7e1; }
+.main { min-width: 0; min-height: 100vh; display: flex; flex-direction: column; }
+.topbar {
+  height: 61px; flex: 0 0 61px; display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 0 clamp(22px, 4vw, 58px); border-bottom: 1px solid #ebe8e1;
+  background: rgba(250, 249, 246, .92); backdrop-filter: blur(14px);
+}
+.breadcrumb { display: flex; align-items: center; gap: 10px; color: #817c73; font-size: 11px; }
+.breadcrumb strong { color: #38352f; font-weight: 650; }
+.breadcrumb-dot { width: 3px; height: 3px; border-radius: 50%; background: #c3bdb2; }
+.top-actions { display: flex; align-items: center; gap: 7px; }
+.top-button {
+  min-height: 33px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid transparent;
+  border-radius: 8px; padding: 0 10px; background: transparent; color: #625e56; font-size: 10.5px;
+  transition: background .15s, border-color .15s;
+}
+.top-button:hover { border-color: var(--line); background: var(--paper); }
+.top-button.strong { border-color: #e8d7ce; background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+.top-button.strong:hover { background: #f0e0d7; }
+.scope-badge { display: inline-grid; min-width: 19px; height: 19px; place-items: center; border-radius: 10px; padding: 0 6px; background: #eeeae3; color: #736d63; font-size: 9px; }
+.mobile-brand { display: none; }
+.content { width: min(800px, calc(100% - 48px)); min-height: calc(100vh - 61px); margin: 0 auto; flex: 1; display: flex; flex-direction: column; }
+.welcome { width: min(640px, 100%); margin: auto; padding: 35px 0 30px; text-align: center; }
+.welcome-kicker { margin-bottom: 12px; color: #8d887f; font-size: 9px; font-weight: 650; letter-spacing: .13em; }
+.welcome h1 {
+  max-width: 640px; margin: 0; color: #292722; font: 400 clamp(27px, 2.7vw, 32px)/1.3 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  letter-spacing: -.04em;
+}
+.welcome-sub { max-width: 560px; margin: 10px auto 0; color: #77736b; font-size: 12px; }
+.welcome-actions { display: flex; align-items: center; justify-content: center; gap: 11px; margin-top: 17px; }
+.welcome-upload {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e8e4dd; border-radius: 999px;
+  padding: 6px 10px; background: rgba(255, 254, 252, .7); color: #625e56; font-size: 10px; font-weight: 550;
+}
+.welcome-upload:hover { border-color: #d9c8bd; background: #fffefc; }
+.welcome-hint { color: #928d84; font-size: 9.5px; }
+.welcome-divider { display: none; }
+.welcome .composer-wrap { position: static; width: 100%; margin: 20px auto 0; padding: 0; background: none; }
+.suggestion-heading { margin: 15px 0 8px; color: #8a857c; font-size: 9px; font-weight: 550; letter-spacing: .03em; }
+.prompt-grid { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px; }
+.prompt-card {
+  min-height: 32px; display: inline-flex; align-items: center; gap: 6px; text-align: left;
+  border: 1px solid #e7e3dc; border-radius: 999px; padding: 5px 10px;
+  background: rgba(255, 254, 252, .68); transition: border-color .15s, background .15s;
+}
+.prompt-card:hover { border-color: #d9c8bd; background: #fffefc; }
+.prompt-symbol { color: var(--accent); font-size: 11px; }
+.prompt-card strong { color: #514d46; font-size: 9.5px; font-weight: 550; white-space: nowrap; }
+.prompt-card span:last-child { display: none; }
+.messages { display: flex; flex-direction: column; gap: 26px; padding: 29px 0 35px; }
+.message { max-width: 100%; animation: rise .18s ease; }
+.message.user {
+  align-self: flex-end; max-width: min(78%, 620px); white-space: pre-wrap; border: 1px solid #ece8e1;
+  border-radius: 16px 16px 5px 16px; padding: 11px 15px; background: #f0eee9; color: #35322d; font-size: 12px;
+}
+.message.assistant { padding: 0 2px; }
+.message-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; color: #514b43; font-size: 10.5px; font-weight: 650; }
+.assistant-mark { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 12px Georgia, serif; }
+.answer { color: #36332d; font-size: 12.5px; line-height: 1.82; overflow-wrap: anywhere; }
+.answer p { margin: 0 0 10px; }
+.answer h2, .answer h3 { margin: 17px 0 7px; color: #292722; font-size: 14px; font-weight: 650; }
+.answer ul, .answer ol { margin: 5px 0 12px; padding-left: 21px; }
+.answer li { margin: 3px 0; }
+.answer blockquote { margin: 9px 0; border-left: 2px solid #d5b6a7; padding: 2px 0 2px 12px; color: #706a61; }
+.answer pre { overflow: auto; border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: #f3f1ed; }
+.answer code { border-radius: 4px; padding: 2px 4px; background: #f0ebe6; color: #754733; font: 11px ui-monospace, Consolas, monospace; }
+.thinking { display: flex; align-items: center; gap: 9px; color: #817c73; font-size: 10.5px; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: blink 1s infinite; }
+.dots i:nth-child(2) { animation-delay: .16s; }
+.dots i:nth-child(3) { animation-delay: .32s; }
+@keyframes blink { 50% { opacity: .25; transform: translateY(-2px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.composer-wrap {
+  position: sticky; bottom: 0; z-index: 2; width: 100%; padding: 11px 18px 14px;
+  background: linear-gradient(transparent, var(--page) 18%);
+}
+.composer {
+  width: min(620px, 100%); margin: auto; border: 1px solid #dedad2; border-radius: 17px;
+  padding: 10px 11px 8px; background: var(--paper); box-shadow: 0 8px 28px rgba(48, 41, 32, .065); transition: border-color .15s, box-shadow .15s;
+}
+.composer:focus-within { border-color: #cbb9ad; box-shadow: 0 10px 34px rgba(48, 41, 32, .09); }
+.composer textarea { display: block; width: 100%; min-height: 54px; max-height: 180px; resize: none; border: 0; outline: 0; padding: 6px 7px; background: transparent; color: var(--ink); font-size: 12.5px; }
+.composer textarea::placeholder { color: #99948b; }
+.composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 1px 0 5px; }
+.composer-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.attach-button { border: 0; border-radius: 7px; padding: 5px 7px; background: transparent; color: #6e685f; font-size: 10px; }
+.attach-button:hover { background: #f2f0eb; color: var(--ink); }
+.attach-button span { display: inline-block; max-width: 180px; overflow: hidden; color: #625e56; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+.key-hint { color: #9a958c; font-size: 9px; }
+.send { width: 31px; height: 31px; border: 0; border-radius: 9px; background: var(--accent); color: white; font-size: 16px; }
+.send:hover { background: var(--accent-dark); }
+.disclaimer { margin-top: 6px; text-align: center; color: #9a958c; font-size: 8.5px; }
+.main.chat-active .content { width: min(800px, calc(100% - 48px)); }
+.main.chat-active .messages { flex: 1; }
+.main.chat-active .composer-wrap { position: sticky; margin-top: auto; }
+.main.chat-active .composer { width: min(680px, 100%); }
+.overlay { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; padding: 18px; background: rgba(33, 30, 25, .34); backdrop-filter: blur(4px); }
+.overlay.open { display: flex; }
+.dialog { width: min(690px, 100%); max-height: min(820px, 92vh); overflow: auto; border: 1px solid #ece8e1; border-radius: 16px; padding: 22px; background: var(--paper); box-shadow: var(--shadow); }
+.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 17px; }
+.dialog-title { color: #302d27; font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+.dialog-sub { margin-top: 4px; color: var(--muted); font-size: 10px; }
+.close { width: 30px; height: 30px; flex: 0 0 30px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: #777168; font-size: 17px; }
+.close:hover { background: #f2f0eb; }
+.upload-zone { display: flex; align-items: center; gap: 13px; border: 1px dashed #d1cbc2; border-radius: 11px; padding: 14px; background: #faf8f5; transition: .15s; }
+.upload-zone.dragover { border-color: var(--accent); background: #f8eee8; }
+.upload-icon { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 16px; }
+.upload-copy { min-width: 0; flex: 1; }
+.upload-copy strong { display: block; font-size: 11px; }
+.upload-copy span { display: block; margin-top: 2px; color: var(--muted); font-size: 9.5px; }
+.upload-button { border: 0; border-radius: 8px; padding: 8px 10px; background: var(--accent); color: white; font-size: 10px; font-weight: 600; }
+.upload-button:hover, .auth-submit:hover, .save-button:hover { background: var(--accent-dark); }
+.file-input { display: none; }
+.upload-status { min-height: 20px; margin: 8px 2px 5px; color: var(--muted); font-size: 10px; }
+.upload-status.error { color: #a34536; }
+.upload-status.success { color: #896045; }
+.library-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 17px 2px 8px; }
+.library-toolbar-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.library-toolbar strong { font-size: 10.5px; }
+.library-toolbar span { color: var(--muted); font-size: 9px; }
+.library-scope-actions { display: flex; align-items: center; gap: 3px; }
+.library-scope-button { border: 0; border-radius: 6px; padding: 5px 7px; background: transparent; color: #716b62; font-size: 9px; }
+.library-scope-button:hover { background: #f1efea; color: var(--ink); }
+.library-list { display: grid; gap: 7px; }
+.library-row { display: grid; grid-template-columns: 35px minmax(0, 1fr) auto; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: white; cursor: pointer; transition: border-color .14s, background .14s; }
+.library-row:hover, .library-row.selected { border-color: #d8c3b7; background: #fffdfa; }
+.pdf-icon { width: 31px; height: 34px; display: grid; place-items: center; border-radius: 7px; background: #f5eae5; color: #a34f39; font-size: 8px; font-weight: 750; }
+.doc-name { overflow-wrap: anywhere; font-size: 10.5px; font-weight: 650; }
+.doc-meta { margin-top: 2px; color: #88837a; font-size: 9px; }
+.doc-actions { display: flex; align-items: center; gap: 8px; }
+.status-pill { border-radius: 20px; padding: 3px 7px; background: #efede8; color: #777168; font-size: 8.5px; white-space: nowrap; }
+.status-pill.completed { background: var(--accent-soft); color: var(--accent-dark); }
+.status-pill.failed { background: #f7e9e5; color: #a34f39; }
+.check { width: 15px; height: 15px; accent-color: var(--accent); }
+.delete-doc, .detail-doc { border: 0; padding: 5px 2px; background: transparent; color: #817c73; font-size: 9px; }
+.delete-doc:hover { color: #a34536; }
+.detail-doc:hover { color: var(--accent-dark); }
+.empty-library { padding: 26px 12px; border: 1px dashed #d8d3ca; border-radius: 11px; text-align: center; color: var(--muted); font-size: 10px; }
+.auth-dialog { width: min(390px, 100%); padding: 24px; }
+.auth-tabs { display: flex; gap: 6px; margin: 17px 0 13px; }
+.auth-tab { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: transparent; color: var(--muted); font-size: 10px; }
+.auth-tab.active { border-color: #e8d6cc; background: var(--accent-soft); color: var(--accent-dark); }
+.field { display: grid; gap: 5px; margin: 9px 0; }
+.field label { color: #777168; font-size: 9.5px; }
+.field input, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; outline: 0; background: white; color: var(--ink); font-size: 11px; }
+.field textarea { min-height: 64px; resize: vertical; }
+.field input:focus, .field textarea:focus { border-color: #cbb9ad; box-shadow: 0 0 0 3px rgba(198, 106, 73, .1); }
+.auth-error, .profile-error { min-height: 18px; color: #a34536; font-size: 9.5px; }
+.auth-submit, .save-button { width: 100%; border: 0; border-radius: 8px; padding: 10px; background: var(--accent); color: white; font-size: 10.5px; font-weight: 650; }
+.profile-section { margin-top: 19px; border-top: 1px solid var(--line); padding-top: 16px; }
+.profile-section-title { margin-bottom: 9px; color: #48443d; font-size: 10px; font-weight: 700; }
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.detail-chunks { display: grid; gap: 8px; }
+.chunk-card { border: 1px solid var(--line); border-radius: 9px; padding: 10px 11px; background: white; }
+.chunk-meta { margin-bottom: 5px; color: #7d786f; font-size: 9px; }
+.chunk-text { max-height: 130px; overflow: auto; color: #45423c; font-size: 10px; line-height: 1.65; white-space: pre-wrap; }
+.toast { position: fixed; z-index: 30; left: 50%; bottom: 24px; max-width: calc(100% - 32px); transform: translate(-50%, 10px); opacity: 0; pointer-events: none; border-radius: 9px; padding: 9px 13px; background: #302d27; color: white; box-shadow: var(--shadow); font-size: 10px; transition: .18s; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 960px) {
+  .app { grid-template-columns: 224px minmax(0, 1fr); }
+  .content { width: min(720px, calc(100% - 38px)); }
+}
+@media (max-width: 700px) {
+  .app { display: block; }
+  .sidebar { display: none; }
+  .main { min-height: 100dvh; }
+  .topbar { height: 55px; padding: 0 12px; }
+  .mobile-brand { display: flex; align-items: center; gap: 7px; color: #38352f; font-size: 10.5px; font-weight: 650; }
+  .mobile-mark { width: 25px; height: 25px; flex-basis: 25px; font-size: 13px; }
+  .breadcrumb { display: none; }
+  .top-actions { gap: 3px; }
+  .top-button { min-height: 30px; padding: 0 7px; font-size: 9px; }
+  .top-button.strong { display: none; }
+  .content { width: calc(100% - 28px); }
+  .welcome { padding: 25px 0 18px; }
+  .welcome h1 { font-size: clamp(27px, 7.5vw, 33px); }
+  .welcome-sub { font-size: 11px; }
+  .welcome-actions { align-items: center; flex-direction: row; gap: 7px; }
+  .prompt-grid { gap: 6px; }
+  .prompt-card { min-height: 31px; padding: 5px 9px; }
+  .prompt-card strong { font-size: 9px; }
+  .composer-wrap { padding: 9px 9px 11px; }
+  .welcome .composer-wrap { padding: 0; }
+  .main.chat-active .content { width: calc(100% - 28px); }
+  .key-hint { display: none; }
+  .message.user { max-width: 91%; }
+  .dialog { padding: 16px; }
+  .library-row { grid-template-columns: 31px minmax(0, 1fr); }
+  .doc-actions { grid-column: 2; justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style></head>
+<body>
+<div class="app"><aside class="sidebar">
+  <div class="brand"><span class="brand-mark">奕</span><div><div class="brand-name">小奕学习空间</div><div class="brand-caption">按你的教材，学自己的方法</div></div></div>
+  <nav class="nav"><button class="nav-button primary" id="newChat">＋　开启新对话</button><button class="nav-button" id="openLibrary">▤　我的教材 <span class="nav-count" id="docCount">0</span></button><button class="nav-button" id="sidebarUpload">↑　上传教材 PDF</button></nav>
+  <div class="side-section-title">最近提问 <span id="historyCount"></span></div><div class="history" id="history"><div class="history-empty">登录后查看最近提问</div></div>
+  <div class="side-note"><div class="side-note-title">教材驱动的学习助手</div><div class="side-note-copy">结合你选择的教材回答。关键结论请回到原文核对。</div></div>
+  <div class="account"><div class="avatar" id="avatar">奕</div><div class="account-info"><div class="account-name" id="accountName">访客</div><div class="account-state" id="accountState">登录以同步教材与对话</div></div><button class="account-action" id="accountAction">登录</button></div>
+</aside><main class="main">
+  <header class="topbar"><div class="mobile-brand"><span class="mobile-mark">奕</span>小奕学习空间</div><div class="breadcrumb"><strong>小奕</strong><span class="breadcrumb-dot"></span><span>教材学习助手</span></div><div class="top-actions"><button class="top-button" id="scopeButton">本轮教材 <span class="scope-badge" id="scopeCount">全部</span></button><button class="top-button strong" id="topUpload">＋ 上传教材</button><button class="top-button" id="profileOpen">账号</button></div></header>
+  <section class="content"><div class="welcome" id="welcome">
+    <div class="welcome-kicker">小奕 · 教材学习空间</div><h1>今天想从哪里开始？</h1>
+    <p class="welcome-sub">围绕你自己的教材，把概念、例题和解题步骤学清楚。</p>
+    <div class="welcome-actions"><button class="welcome-upload" id="welcomeUpload">＋ 导入教材</button><span class="welcome-hint" id="welcomeHint">PDF · 单个文件不超过 20 MB</span></div>
+    <div class="composer-wrap"><form class="composer" id="askForm"><textarea id="question" rows="1" placeholder="问问小奕：教材里的概念、例题或章节……" aria-label="输入问题"></textarea><div class="composer-bottom"><div class="composer-tools"><button type="button" class="attach-button" id="attachBook" title="选择本轮问答使用的教材">＋ <span id="composerScopeText">全部教材</span></button><span class="key-hint">Enter 发送 · Shift + Enter 换行</span></div><button class="send" id="sendButton" aria-label="发送">↑</button></div></form><div class="disclaimer">回答会尽量依据所选教材生成；请核对重要结论与引用页码。</div></div>
+    <div class="welcome-divider"></div><div class="suggestion-heading">你可以试着问</div><div class="prompt-grid">
+      <button class="prompt-card" data-prompt="请根据我选择的教材解释一个知识点，并整理关键步骤。"><span class="prompt-symbol">↗</span><strong>解释一个知识点</strong><span>概念、条件与关键结论</span></button>
+      <button class="prompt-card" data-prompt="请根据教材中的例题，按书里的解题思路逐步讲解。"><span class="prompt-symbol">↗</span><strong>跟着例题学习</strong><span>从题目条件推到解题步骤</span></button>
+      <button class="prompt-card" data-prompt="帮我整理当前章节的复习提纲，并标出容易混淆的概念。"><span class="prompt-symbol">↗</span><strong>整理章节提纲</strong><span>把重点和易错点串起来</span></button>
+      <button class="prompt-card" data-prompt="请根据教材出一道练习题，先只给题目，等我作答后再讲解。"><span class="prompt-symbol">↗</span><strong>来一道练习题</strong><span>先自己作答，再核对思路</span></button>
+    </div>
+  </div><div class="messages" id="messages" aria-live="polite"></div></section>
+</main></div>
+<div class="overlay" id="libraryOverlay"><section class="dialog" role="dialog" aria-modal="true">
+  <div class="dialog-head"><div><div class="dialog-title">教材库</div><div class="dialog-sub">导入 PDF 并选择本轮问答的教材范围。</div></div><button class="close" data-close="libraryOverlay">×</button></div>
+  <div class="upload-zone" id="uploadZone"><div class="upload-icon">↑</div><div class="upload-copy"><strong>把课程教材放进来</strong><span>拖入 PDF，或从电脑中选择。单个文件最大 20 MB。</span></div><input class="file-input" id="pdfFile" type="file" accept="application/pdf,.pdf"><button class="upload-button" id="uploadButton" type="button">选择 PDF</button></div>
+  <div class="upload-status" id="uploadStatus"></div><div class="library-toolbar"><div class="library-toolbar-title"><strong>我的教材</strong><span id="librarySummary">登录后查看</span></div><div class="library-scope-actions"><button class="library-scope-button" id="selectAllDocs" type="button">全选可用</button><button class="library-scope-button" id="useAllDocs" type="button">使用全部</button></div></div><div class="library-list" id="libraryList"></div>
+</section></div>
+<div class="overlay" id="authOverlay"><form class="dialog auth-dialog" id="authForm" role="dialog" aria-modal="true">
+  <div class="dialog-head"><div><div class="dialog-title">进入你的学习空间</div><div class="dialog-sub">登录后管理自己的教材与问答记录。</div></div><button class="close" type="button" data-close="authOverlay">×</button></div>
+  <div class="auth-tabs"><button class="auth-tab active" type="button" data-mode="login">登录</button><button class="auth-tab" type="button" data-mode="register">创建账号</button></div>
+  <div class="field"><label>用户名</label><input id="authUsername" autocomplete="username" required></div><div class="field"><label>密码</label><input id="authPassword" type="password" autocomplete="current-password" required></div><div class="auth-error" id="authError"></div><button class="auth-submit" id="authSubmit">登录</button>
+</form></div>
+<div class="overlay" id="profileOverlay"><section class="dialog auth-dialog" role="dialog" aria-modal="true">
+  <div class="dialog-head"><div><div class="dialog-title">账号设置</div><div class="dialog-sub" id="profileSubtitle"></div></div><button class="close" data-close="profileOverlay">×</button></div>
+  <div class="profile-section"><div class="profile-section-title">个人资料</div><div class="profile-grid"><div class="field"><label>性别</label><input id="profileGender"></div><div class="field"><label>手机号</label><input id="profilePhone"></div></div><div class="field"><label>个人简介</label><textarea id="profileBio"></textarea></div><div class="profile-error" id="profileError"></div><button class="save-button" id="saveProfile" type="button">保存资料</button></div>
+  <div class="profile-section"><div class="profile-section-title">修改密码</div><div class="field"><label>当前密码</label><input id="oldPassword" type="password"></div><div class="field"><label>新密码</label><input id="newPassword" type="password"></div><div class="profile-error" id="passwordError"></div><button class="save-button" id="changePassword" type="button">更新密码</button></div>
+  <div class="profile-section"><button class="account-action" id="logoutButton" type="button">退出当前账号</button></div>
+</section></div>
+<div class="overlay" id="detailOverlay"><section class="dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><div class="dialog-title" id="detailTitle">教材详情</div><div class="dialog-sub" id="detailSubtitle"></div></div><button class="close" data-close="detailOverlay">×</button></div><div class="detail-chunks" id="detailChunks"></div></section></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+const $=selector=>document.querySelector(selector);
+const $$=selector=>[...document.querySelectorAll(selector)];
+const state={
+  token:localStorage.getItem("xiaoyi_token")||"",user:null,documents:[],history:[],busy:false,authMode:"login",
+  afterAuth:null,
+  selected:new Set(JSON.parse(localStorage.getItem("xiaoyi_selected_docs")||"[]"))
+};
+const messages=$("#messages"),question=$("#question");
+function toast(text){const item=$("#toast");item.textContent=text;item.classList.add("show");setTimeout(()=>item.classList.remove("show"),2600)}
+function open(id){$("#"+id).classList.add("open")}
+function close(id){$("#"+id).classList.remove("open")}
+function requestHeaders(extra){const result=new Headers(extra||{});if(state.token)result.set("Authorization","Bearer "+state.token);return result}
+async function api(path,options){
+  const settings=options||{},response=await fetch(path,{...settings,headers:requestHeaders(settings.headers)});
+  let data={};try{data=await response.json()}catch(_){}
+  if(!response.ok){
+    if(response.status===401&&state.token){resetSession(false);showAuth("登录状态已失效，请重新登录。")}
+    throw new Error(data.detail||data.message||("请求失败（"+response.status+"）"));
+  }
+  return data;
+}
+function showAuth(message){$("#authError").textContent=message||"";open("authOverlay");setTimeout(()=>$("#authUsername").focus(),30)}
+function renderAccount(){
+  const name=state.user&&state.user.username?state.user.username:"访客";
+  $("#accountName").textContent=name;$("#avatar").textContent=name.slice(0,1);
+  $("#accountState").textContent=state.token?"教材与对话已连接":"登录以同步教材与对话";
+  $("#accountAction").textContent=state.token?"设置":"登录";$("#profileOpen").textContent=state.token?"账号设置":"登录";
+}
+function resetSession(notify){
+  state.token="";state.user=null;state.documents=[];state.history=[];state.selected.clear();
+  localStorage.removeItem("xiaoyi_token");saveSelection();renderAccount();renderLibrary();renderHistory();
+  if(notify)toast("已退出当前账号");
+}
+function saveSelection(){localStorage.setItem("xiaoyi_selected_docs",JSON.stringify([...state.selected]));renderSummary()}
+function renderSummary(){
+  const selectedDocuments=state.documents.filter(doc=>state.selected.has(doc.document_id));
+  const selectedLabel=state.selected.size===0
+    ?"全部教材"
+    :selectedDocuments.length===1
+      ?(selectedDocuments[0].filename||"已选 1 本教材")
+      :"已选 "+selectedDocuments.length+" 本教材";
+  $("#scopeCount").textContent=state.selected.size?state.selected.size+" 本":"全部";
+  $("#composerScopeText").textContent=!state.token?"登录后选择教材":state.documents.length?selectedLabel:"暂无教材";
+  $("#attachBook").title="本轮问答范围："+selectedLabel+"。点击更换教材。";
+  $("#docCount").textContent=String(state.documents.length);
+  $("#historyCount").textContent=state.history.length?String(state.history.length):"";
+  const chunks=state.documents.reduce((sum,doc)=>sum+(doc.total_chunks||0),0);
+  $("#librarySummary").textContent=state.token
+    ?state.documents.length+" 本 · "+chunks+" 个片段 · 当前："+selectedLabel
+    :"登录后查看";
+  $("#welcomeHint").textContent=state.documents.length?state.documents.length+" 本教材已在空间中 · 也可以继续上传":"PDF · 单个文件不超过 20 MB";
+}
+function makeEmpty(text,kind){
+  const element=document.createElement("div");element.className=kind||"empty-library";element.textContent=text;return element;
+}
+function renderHistory(){
+  const box=$("#history");box.replaceChildren();
+  if(!state.token)box.append(makeEmpty("登录后查看最近提问","history-empty"));
+  else if(!state.history.length)box.append(makeEmpty("还没有历史提问","history-empty"));
+  else state.history.slice().reverse().forEach(item=>{
+    const button=document.createElement("button");button.className="history-item";
+    button.textContent=item.question||"未命名提问";button.title=item.question||"";
+    button.onclick=()=>showHistoryItem(item);box.append(button);
+  });
+  renderSummary();
+}
+function placeComposerInWelcome(){
+  const welcome=$("#welcome"),composerWrap=$(".composer-wrap");
+  const divider=welcome.querySelector(".welcome-divider");
+  if(divider)welcome.insertBefore(composerWrap,divider);
+  welcome.style.display="";
+  $(".main").classList.remove("chat-active");
+}
+function placeComposerInChat(){
+  $(".content").append($(".composer-wrap"));
+  $("#welcome").style.display="none";
+  $(".main").classList.add("chat-active");
+}
+function showHistoryItem(item){
+  messages.replaceChildren();placeComposerInChat();
+  addMessage("user",item.question||"");addMessage("assistant",item.answer||"");
+  window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
+}
+function displayStatus(value){
+  const names={completed:"可用于问答",processing:"处理中",failed:"处理失败",deleted:"已移除"};
+  return names[String(value||"").toLowerCase()]||value||"状态未知";
+}
+function renderLibrary(){
+  const box=$("#libraryList");box.replaceChildren();
+  if(!state.token){box.append(makeEmpty("请先登录后管理教材。"));return}
+  if(!state.documents.length){box.append(makeEmpty("教材库还是空的。点击上方“选择 PDF”，导入后就可以按教材提问。"));return}
+  state.documents.forEach(doc=>{
+    const row=document.createElement("article");row.className="library-row";
+    const icon=document.createElement("div");icon.className="pdf-icon";icon.textContent="PDF";
+    const info=document.createElement("div"),name=document.createElement("div"),meta=document.createElement("div");
+    name.className="doc-name";name.textContent=doc.filename||"未命名教材";
+    meta.className="doc-meta";
+    meta.textContent=(doc.total_pages==null?"页数待解析":doc.total_pages+" 页")+" · "+
+      (doc.total_chunks==null?"片段待生成":doc.total_chunks+" 个片段")+
+      (doc.created_at?" · "+new Date(doc.created_at).toLocaleDateString("zh-CN"):"");
+    info.append(name,meta);
+    const actions=document.createElement("div");actions.className="doc-actions";
+    const status=document.createElement("span");status.className="status-pill "+String(doc.status||"").toLowerCase();status.textContent=displayStatus(doc.status);
+    const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.className="check";
+    checkbox.title="将这本教材用于本轮问答";checkbox.checked=state.selected.has(doc.document_id);
+    row.classList.toggle("selected",checkbox.checked);
+    checkbox.disabled=String(doc.status).toLowerCase()!=="completed";
+    checkbox.onchange=()=>{
+      if(checkbox.checked)state.selected.add(doc.document_id);else state.selected.delete(doc.document_id);
+      row.classList.toggle("selected",checkbox.checked);saveSelection();
+    };
+    row.onclick=event=>{
+      if(event.target.closest("button,input")||checkbox.disabled)return;
+      checkbox.checked=!checkbox.checked;checkbox.dispatchEvent(new Event("change"));
+    };
+    const detail=document.createElement("button");detail.className="detail-doc";detail.type="button";detail.textContent="查看";detail.onclick=()=>showDocument(doc);
+    const remove=document.createElement("button");remove.className="delete-doc";remove.type="button";remove.textContent="移除";remove.onclick=()=>deleteDocument(doc);
+    actions.append(status,checkbox,detail,remove);row.append(icon,info,actions);box.append(row);
+  });
+  renderSummary();
+}
+function escapeHtml(text){
+  return String(text).replace(/[&<>"]/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"})[char]);
+}
+function renderMarkdown(text){
+  const lines=escapeHtml(text).split(/\r?\n/),html=[];let list="",code=false,codeLines=[];
+  function closeList(){if(list){html.push("</"+list+">");list=""}}
+  function inline(value){return value.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")}
+  lines.forEach(line=>{
+    if(line.trim().startsWith(String.fromCharCode(96).repeat(3))){
+      closeList();if(code){html.push("<pre><code>"+codeLines.join("\n")+"</code></pre>");codeLines=[]}
+      code=!code;return;
+    }
+    if(code){codeLines.push(line);return}
+    const heading=line.match(/^(#{1,3})\s+(.*)$/),bullet=line.match(/^\s*[-*]\s+(.*)$/),ordered=line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if(heading){closeList();const tag=heading[1].length===1?"h2":"h3";html.push("<"+tag+">"+inline(heading[2])+"</"+tag+">")}
+    else if(bullet||ordered){
+      const type=ordered?"ol":"ul";if(list!==type){closeList();list=type;html.push("<"+type+">")}
+      html.push("<li>"+inline((bullet||ordered)[1])+"</li>");
+    }else if(/^\s*&gt;\s?/.test(line)){closeList();html.push("<blockquote>"+inline(line.replace(/^\s*&gt;\s?/,""))+"</blockquote>")}
+    else{closeList();if(line.trim())html.push("<p>"+inline(line)+"</p>")}
+  });
+  closeList();if(code)html.push("<pre><code>"+codeLines.join("\n")+"</code></pre>");return html.join("");
+}
+function addMessage(role,text){
+  const article=document.createElement("article");article.className="message "+role;
+  if(role==="assistant"){
+    const heading=document.createElement("div"),mark=document.createElement("span"),answer=document.createElement("div");
+    heading.className="message-head";mark.className="assistant-mark";mark.textContent="奕";
+    heading.append(mark,document.createTextNode("小奕"));answer.className="answer";
+    answer.innerHTML=renderMarkdown(text);article.append(heading,answer);
+  }else article.textContent=text;
+  messages.append(article);return article;
+}
+async function refresh(){
+  if(!state.token)return;
+  try{
+    const [user,docs,history]=await Promise.all([api("/api/users/info"),api("/api/documents"),api("/api/chat/history")]);
+    state.user=user;state.documents=docs.documents||[];state.history=Array.isArray(history)?history:[];
+    const validIds=new Set(state.documents.map(doc=>doc.document_id));
+    state.selected=new Set([...state.selected].filter(id=>validIds.has(id)));
+    saveSelection();renderAccount();renderLibrary();renderHistory();
+  }catch(error){if(state.token)toast(error.message)}
+}
+function openLibrary(){
+  if(!state.token){state.afterAuth=openLibrary;showAuth();return}
+  renderLibrary();open("libraryOverlay");
+}
+async function deleteDocument(doc){
+  if(!confirm("移除“"+(doc.filename||"这本教材")+"”？这会从教材列表和检索索引中删除它。"))return;
+  try{
+    await api("/api/documents/"+encodeURIComponent(doc.id),{method:"DELETE"});
+    state.documents=state.documents.filter(item=>item.id!==doc.id);
+    state.selected.delete(doc.document_id);saveSelection();renderLibrary();toast("教材已从列表移除");
+  }catch(error){toast(error.message)}
+}
+async function showDocument(doc){
+  $("#detailTitle").textContent=doc.filename||"教材详情";
+  $("#detailSubtitle").textContent="正在读取教材片段…";
+  $("#detailChunks").replaceChildren(makeEmpty("正在读取教材内容…"));
+  open("detailOverlay");
+  try{
+    const data=await api("/api/documents/"+encodeURIComponent(doc.id)+"?limit=12&offset=0");
+    const info=data.document||{},box=$("#detailChunks");
+    $("#detailSubtitle").textContent=(info.total_pages||"—")+" 页 · "+(info.total_chunks||"—")+" 个片段";
+    box.replaceChildren();
+    (data.chunks||[]).slice(0,12).forEach(chunk=>{
+      const card=document.createElement("article"),meta=document.createElement("div"),content=document.createElement("div");
+      card.className="chunk-card";meta.className="chunk-meta";
+      meta.textContent="片段 "+(chunk.chunk_index==null?"—":chunk.chunk_index)+" · 第 "+(chunk.page==null?"—":chunk.page)+" 页";
+      content.className="chunk-text";content.textContent=chunk.content||"";
+      card.append(meta,content);box.append(card);
+    });
+    if(!box.children.length)box.append(makeEmpty("这本教材还没有可显示的文本片段。"));
+    else if(data.has_more)box.append(makeEmpty("这里只预览前 12 个片段。"));
+  }catch(error){
+    $("#detailSubtitle").textContent="读取失败";
+    $("#detailChunks").replaceChildren(makeEmpty(error.message));
+  }
+}
+async function waitForIngestionJob(jobId,statusElement,filename){
+  const stageLabels={
+    queued:"等待后台开始处理",
+    processing_pdf:"正在解析 PDF、OCR 和生成向量",
+    preparing_index:"正在生成检索索引",
+    activating_index:"正在激活检索索引"
+  };
+
+  // 每 2 秒查询一次，最多等待 30 分钟。
+  for(let attempt=0;attempt<900;attempt++){
+    const job=await api(
+      "/api/upload/jobs/"+encodeURIComponent(jobId)
+    );
+
+    if(job.status==="completed")return job;
+
+    if(job.status==="failed"){
+      throw new Error(job.error_message||"教材处理失败，请检查服务日志。");
+    }
+
+    const stageText=stageLabels[job.stage]||job.stage;
+    statusElement.textContent=
+      "任务 "+jobId+"：正在处理“"+filename+"”，"+stageText+"。";
+
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+
+  throw new Error(
+    "等待处理结果超时。任务编号："+jobId+
+    "；任务可能仍在后台运行，可以稍后再查询。"
+  );
+}
+
+async function uploadFile(file){
+  if(!file)return;
+  if(!state.token){showAuth();return}
+  const status=$("#uploadStatus");status.className="upload-status";
+  if(!file.name.toLowerCase().endsWith(".pdf")){
+    status.textContent="文件格式不对，请选择 PDF 文件。";status.classList.add("error");return;
+  }
+  if(file.size===0||file.size>20*1024*1024){
+    status.textContent=file.size?"文件超过 20 MB，请选择较小的 PDF。":"文件是空的，请重新选择。";
+    status.classList.add("error");return;
+  }
+  const button=$("#uploadButton");button.disabled=true;button.textContent="正在上传…";
+  status.textContent="正在上传“"+file.name+"”。";
+  try{
+    const form=new FormData();form.append("file",file);
+    const accepted=await api("/api/upload/pdf",{method:"POST",body:form});
+    button.textContent="后台处理中…";
+
+    const job=await waitForIngestionJob(
+      accepted.job_id,
+      status,
+      file.name
+    );
+
+    status.textContent=
+      "教材处理完成，共 "+(job.total_pages||0)+" 页、"
+      +(job.total_chunks||0)+" 个文本块。";
+    status.classList.add("success");
+    await refresh();
+    toast("教材已加入知识库");
+  }catch(error){
+    status.textContent=error.message;
+    status.classList.add("error");
+  }finally{
+    button.disabled=false;
+    button.textContent="选择 PDF";
+    $("#pdfFile").value="";
+  }
+}
+async function sendQuestion(value){
+  const text=String(value||"").trim();
+  if(!text||state.busy)return;
+  if(!state.token){showAuth();return}
+  state.busy=true;$("#sendButton").disabled=true;placeComposerInChat();
+  question.value="";question.style.height="auto";addMessage("user",text);
+  const pending=addMessage("assistant","");
+  pending.querySelector(".answer").innerHTML='<div class="thinking">正在查阅教材并组织回答 <span class="dots"><i></i><i></i><i></i></span></div>';
+  try{
+    const result=await api("/api/chat/ask",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:text,document_ids:state.selected.size?[...state.selected]:null})
+    });
+    pending.querySelector(".answer").innerHTML=renderMarkdown(result.answer||"没有收到回答。");
+    await loadHistory();
+  }catch(error){pending.querySelector(".answer").textContent="这次没有完成回答："+error.message}
+  finally{
+    state.busy=false;$("#sendButton").disabled=false;question.focus();
+    window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
+  }
+}
+async function loadHistory(){
+  try{state.history=await api("/api/chat/history");if(!Array.isArray(state.history))state.history=[];renderHistory()}
+  catch(_){/* 问答已完成；历史读取失败不覆盖回答 */}
+}
+function selectAuthMode(mode){
+  state.authMode=mode;
+  $$(".auth-tab").forEach(button=>button.classList.toggle("active",button.dataset.mode===mode));
+  $("#authSubmit").textContent=mode==="login"?"登录":"创建账号";
+  $("#authPassword").autocomplete=mode==="login"?"current-password":"new-password";
+  $("#authError").textContent="";
+}
+async function authenticate(event){
+  event.preventDefault();const button=$("#authSubmit");button.disabled=true;$("#authError").textContent="";
+  try{
+    const response=await fetch("/api/users/"+state.authMode,{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username:$("#authUsername").value.trim(),password:$("#authPassword").value})
+    });
+    const data=await response.json();if(!response.ok)throw new Error(data.detail||"账号验证失败");
+    state.token=data.token;state.user=data.user_info;localStorage.setItem("xiaoyi_token",state.token);
+    close("authOverlay");renderAccount();await refresh();
+    toast(state.authMode==="login"?"登录成功":"账号创建成功");
+    const action=state.afterAuth;state.afterAuth=null;if(action)action();
+  }catch(error){$("#authError").textContent=error.message}
+  finally{button.disabled=false}
+}
+function openProfile(){
+  if(!state.token){showAuth();return}
+  $("#profileError").textContent="";$("#passwordError").textContent="";
+  $("#profileGender").value=state.user?.gender||"";
+  $("#profilePhone").value=state.user?.phone||"";
+  $("#profileBio").value=state.user?.bio||"";
+  $("#profileSubtitle").textContent=state.user?"当前账号："+state.user.username:"管理个人资料与登录密码。";
+  $("#oldPassword").value="";$("#newPassword").value="";open("profileOverlay");
+}
+async function saveProfile(){
+  const button=$("#saveProfile");$("#profileError").textContent="";button.disabled=true;
+  try{
+    state.user=await api("/api/users/update",{
+      method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        gender:$("#profileGender").value.trim()||null,
+        phone:$("#profilePhone").value.trim()||null,
+        bio:$("#profileBio").value.trim()||null
+      })
+    });
+    renderAccount();toast("个人资料已保存");
+  }catch(error){$("#profileError").textContent=error.message}
+  finally{button.disabled=false}
+}
+async function changePassword(){
+  const oldPassword=$("#oldPassword").value,newPassword=$("#newPassword").value;
+  $("#passwordError").textContent="";
+  if(!oldPassword||!newPassword){$("#passwordError").textContent="请填写当前密码和新密码。";return}
+  const button=$("#changePassword");button.disabled=true;
+  try{
+    const result=await api("/api/users/password",{
+      method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({old_password:oldPassword,new_password:newPassword})
+    });
+    $("#oldPassword").value="";$("#newPassword").value="";
+    toast(result.message||"密码已更新");
+  }catch(error){$("#passwordError").textContent=error.message}
+  finally{button.disabled=false}
+}
+
+$("#openLibrary").onclick=openLibrary;
+$("#sidebarUpload").onclick=openLibrary;
+$("#topUpload").onclick=$("#welcomeUpload").onclick=$("#attachBook").onclick=openLibrary;
+$("#scopeButton").onclick=openLibrary;
+$("#useAllDocs").onclick=()=>{state.selected.clear();saveSelection();renderLibrary()};
+$("#selectAllDocs").onclick=()=>{
+  state.selected=new Set(state.documents
+    .filter(doc=>String(doc.status).toLowerCase()==="completed")
+    .map(doc=>doc.document_id));
+  saveSelection();renderLibrary();
+};
+$("#uploadButton").onclick=()=>$("#pdfFile").click();
+$("#pdfFile").onchange=event=>uploadFile(event.target.files&&event.target.files[0]);
+$("#uploadZone").addEventListener("dragover",event=>{event.preventDefault();$("#uploadZone").classList.add("dragover")});
+$("#uploadZone").addEventListener("dragleave",()=>$("#uploadZone").classList.remove("dragover"));
+$("#uploadZone").addEventListener("drop",event=>{
+  event.preventDefault();$("#uploadZone").classList.remove("dragover");
+  uploadFile(event.dataTransfer.files&&event.dataTransfer.files[0]);
+});
+$("#askForm").onsubmit=event=>{event.preventDefault();sendQuestion(question.value)};
+question.onkeydown=event=>{
+  if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();sendQuestion(question.value)}
+};
+question.oninput=()=>{question.style.height="auto";question.style.height=Math.min(question.scrollHeight,180)+"px"};
+$("#newChat").onclick=()=>{messages.replaceChildren();placeComposerInWelcome();question.focus()};
+$$(".prompt-card").forEach(button=>button.onclick=()=>{
+  question.value=button.dataset.prompt||"";question.focus();question.dispatchEvent(new Event("input"));
+});
+$("#accountAction").onclick=()=>state.token?openProfile():showAuth();
+$("#profileOpen").onclick=()=>state.token?openProfile():showAuth();
+$("#logoutButton").onclick=()=>{resetSession(true);close("profileOverlay")};
+$("#authForm").onsubmit=authenticate;
+$$(".auth-tab").forEach(button=>button.onclick=()=>selectAuthMode(button.dataset.mode));
+$("#saveProfile").onclick=saveProfile;
+$("#changePassword").onclick=changePassword;
+$$("[data-close]").forEach(button=>button.onclick=()=>close(button.dataset.close));
+$$(".overlay").forEach(overlay=>overlay.onclick=event=>{
+  if(event.target===overlay)overlay.classList.remove("open");
+});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape")$$(".overlay.open").forEach(overlay=>overlay.classList.remove("open"));
+});
+renderAccount();renderSummary();renderHistory();renderLibrary();
+if(state.token)refresh();
+</script>
+</body>
+</html>
+
+
+
+
+

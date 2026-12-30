@@ -1,4 +1,6 @@
 #解析教材:解析的意思就是把教材的内容提取出来，变成我们可以使用的格式，比如文本、图片等。这样我们就可以对教材进行进一步的处理，比如分析、总结、生成问题等。然后我们就可以把这些处理后的内容存储起来，方便以后使用。总之，解析教材就是把教材的内容提取出来，变成我们可以使用的格式，这样我们就可以对教材进行进一步的处理和利用。
+import asyncio
+import logging
 from pathlib import Path
 from typing import Dict, List
 from uuid import uuid4
@@ -9,7 +11,9 @@ from app.vectorstore.faiss_db import vector_store
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.vectorstore.BM25_db import bm25_store
 from app.model.document import DocumentStatus
-from app.config import settings
+from app.config.settings import settings
+
+logger = logging.getLogger(__name__)
 # =========================
 # PDF 保存目录
 # =========================
@@ -62,6 +66,7 @@ def parse_pdf(file_path: str) -> List[Dict]:
     reader = PdfReader(file_path)#file_path是pdf文件的路径，PdfReader是PyPDF2库中的一个类，用于读取和解析PDF文件。它会返回一个PdfReader对象，该对象包含了PDF文件的所有页面和相关信息。
 #reader 接收的是一个 PdfReader 对象，它是 PyPDF2 库提供的一个类，用于读取和解析 PDF 文件。通过这个对象，我们可以访问 PDF 文件的各个页面，并提取文本内容。
     pages = []
+    page_numbers_to_ocr = []
 
     for page_number, page in enumerate(reader.pages, start=1):
     #enumerate(reader.pages, start=1) 是一个 Python 内置函数，用于遍历可迭代对象（这里是 reader.pages）并返回每个元素的索引和值。它会生成一个包含索引和值的元组序列，其中索引从 1 开始（因为我们指定了 start=1）.
@@ -75,15 +80,86 @@ def parse_pdf(file_path: str) -> List[Dict]:
 
         text = clean_text(text)
 
-        if not text:
-            continue
-
         pages.append({
             "page": page_number,
-            "text": text
+            "text": text,
+            "ocr_used": False,
         })
 
-    return pages
+        if (
+            settings.pdf_ocr_enabled
+            and len(text) < settings.pdf_ocr_min_native_chars
+        ):
+            page_numbers_to_ocr.append(page_number)
+
+    if page_numbers_to_ocr:
+        from app.service.pdf_ocr import PDFOCRError, ocr_pdf_pages
+
+        try:
+            ocr_results = ocr_pdf_pages(
+                file_path=file_path,
+                page_numbers=page_numbers_to_ocr,
+                render_scale=settings.pdf_ocr_render_scale,
+            )
+        except PDFOCRError:
+            logger.exception("PDF 扫描页 OCR 处理失败，文件：%s", file_path)
+            raise
+
+        for page_data in pages:
+            page_number = page_data["page"]
+            ocr_result = ocr_results.get(page_number)
+            if ocr_result is None:
+                continue
+
+            recognized_text = clean_text(ocr_result.text)
+            if len(recognized_text) > len(page_data["text"]):
+                page_data["text"] = recognized_text
+                page_data["ocr_used"] = True
+                logger.info(
+                    "PDF 页面使用 OCR page=%s chars=%s confidence=%s",
+                    page_number,
+                    len(recognized_text),
+                    ocr_result.confidence,
+                )
+            elif not page_data["text"] and not recognized_text:
+                logger.warning("PDF 页面无可识别文本 page=%s", page_number)
+
+    # OCR reads characters. A vision model adds searchable descriptions for
+    # visual structures such as pie charts, trees, flowcharts, and formulas.
+    if settings.pdf_visual_enabled:
+        from app.service.pdf_visual import (
+            PDFVisualConfigError,
+            describe_pdf_visual_pages,
+        )
+
+        try:
+            visual_results = describe_pdf_visual_pages(
+                file_path=file_path,
+                max_pages=settings.pdf_visual_max_pages,
+                render_scale=settings.pdf_visual_render_scale,
+                timeout_seconds=settings.pdf_visual_timeout_seconds,
+            )
+        except PDFVisualConfigError:
+            # When explicitly enabled, a missing model configuration should be
+            # visible to the uploader instead of silently pretending to work.
+            raise
+
+        for page_data in pages:
+            visual_result = visual_results.get(page_data["page"])
+            if not visual_result:
+                continue
+
+            visual_text = visual_result.to_searchable_text()
+            if not visual_text:
+                continue
+
+            page_data["text"] = clean_text(
+                f'{page_data["text"]}\n\n{visual_text}'
+            )
+            page_data["visual_used"] = True
+            page_data["visual_types"] = visual_result.visual_types
+
+    return [page_data for page_data in pages if page_data["text"]]
 
 #将上传的pdf保存到本地
 def save_uploaded_pdf(
@@ -187,10 +263,10 @@ async def process_pdf(
     # =========================
     # 5. 解析 PDF
     # =========================
-        pages=parse_pdf(file_path)
+        pages = await asyncio.to_thread(parse_pdf, file_path)
 
         if not pages:
-            raise ValueError("PDF没有可解析的文本")
+            raise ValueError("PDF 没有可索引文本；扫描页 OCR 也未识别到文字")
     # =========================
     # 6. PDF → chunks
     # =========================
@@ -220,7 +296,7 @@ async def process_pdf(
     # 9. Embedding
     # =========================
 
-        embeddings=batch_get_embeddings(texts)
+        embeddings = await asyncio.to_thread(batch_get_embeddings, texts)
 
     # =========================
     # 10. 构造 FAISS metadata
@@ -276,6 +352,8 @@ async def process_pdf(
             "filename":original_filename,
             "pages":len(pages),
             "chunks":len(chunk_objs),
+            "ocr_pages":sum(1 for page in pages if page.get("ocr_used")),
+            "visual_pages":sum(1 for page in pages if page.get("visual_used")),
             "status":"completed",
         }
     except Exception:

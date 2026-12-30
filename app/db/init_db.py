@@ -1,7 +1,7 @@
 # app/db/init_db.py
 
 from app.db.database import async_engine, Base
-
+from app.model.ingestion_job import DocumentIngestionJob
 from app.model.user import User, UserToken
 from app.model.chat_history import ChatHistory
 from app.model.document import Document, DocumentChunk

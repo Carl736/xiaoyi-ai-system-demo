@@ -14,6 +14,7 @@ from app.vectorstore.index_registry import (
 )
 from app.api import chat, user, pdf, document
 from app.config import settings
+from app.db.init_db import init_db
 from fastapi import FastAPI, Request
 import re
 import time
@@ -107,6 +108,8 @@ async def root():
 # ==========================================
 @app.on_event("startup")
 async def startup_event():
+    await init_db()
+
     pointer = read_active_pointer()
 
     #没有指针时使用旧配置

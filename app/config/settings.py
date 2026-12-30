@@ -15,6 +15,20 @@ class Settings(BaseSettings):
 
     answer_cache_ttl_seconds:int=600
 
+    pdf_ocr_enabled: bool = True
+    pdf_ocr_min_native_chars: int = 40
+    pdf_ocr_render_scale: float = 2.5
+
+    # Optional page-level chart, diagram, and formula understanding.
+    # It uses a separately configured OpenAI-compatible vision model.
+    pdf_visual_enabled: bool = False
+    pdf_visual_api_key: str = ""
+    pdf_visual_base_url: str = ""
+    pdf_visual_model: str = ""
+    pdf_visual_max_pages: int = 100
+    pdf_visual_render_scale: float = 1.8
+    pdf_visual_timeout_seconds: float = 60.0
+
     faiss_index_base:str="data/vectors/faiss_ivf_20261205_164748"
 
     #IVF索引参数：先作为候选版本的初始值，之后用语料评测调整

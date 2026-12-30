@@ -1,17 +1,24 @@
 from pathlib import Path
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.service.user_service import get_current_user
-from app.service.answer_cache import invalidate_user_answer_cache
-from app.service.index_version_service import prepare_current_index_version, restore_active_index,activate_index_version
-from app.service.pdf_service import (
-    save_uploaded_pdf,
-    process_pdf
+from app.service.ingestion_job_runner import run_ingestion_job
+from app.service.ingestion_job_service import (
+    create_ingestion_job,
+    get_ingestion_job_for_user,
 )
-
+from app.service.pdf_service import save_uploaded_pdf
 #创建路由
 router = APIRouter(
     prefix="/api/upload",#所有接口路径前面自动加上 /api/upload
@@ -23,11 +30,12 @@ router = APIRouter(
 MAX_FILE_SIZE = 20 * 1024 * 1024
 
 
-@router.post("/pdf")
+@router.post("/pdf", status_code=202)
 async def upload_pdf(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     user_id: int = Depends(get_current_user),
-    db:AsyncSession=Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """
     上传 PDF 并建立知识库。
@@ -109,76 +117,57 @@ async def upload_pdf(
     # FAISS
     # ==========================================
 
-    try:
+    job_id = str(uuid4())
 
-        result = await process_pdf(
-            db=db,
-            file_path=str(file_path),
-            original_filename=file.filename,
-            user_id=user_id,
-        )
+    await create_ingestion_job(
+        db=db,
+        job_id=job_id,
+        user_id=user_id,
+        filename=file.filename,
+        filepath=str(file_path),
+    )
 
-    except ValueError as e:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(e)
-        )
-
-    except Exception as e:
-
-        print(f"PDF 处理失败：{e}")
-
-        raise HTTPException(
-            status_code=500,
-            detail="PDF 处理失败，请检查服务器日志"
-        )
-
-    #提交数据库之前的工作：用当前内存中的FAISS和metadata保存一个候选版本，并返回他的版本号
-    try:
-        version_id = prepare_current_index_version()
-        await db.commit()
-    #数据库提交前发生异常
-    except Exception:
-        await db.rollback()#撤销尚未提交的数据库事务
-        restore_active_index()#从当前活动版本重新加载metadata，并重建BM25，清掉失败上传留下的缓存影响
-        raise
-    #数据库已经提交：无论新索引能否激活，都要清理用户旧答案缓存
-    await invalidate_user_answer_cache(user_id)
-
-    #尝试激活候选版本
-    try:
-        activate_index_version(version_id)#先确认版本文件有效->更新磁盘上的活动版本指针->让当前FastAPI进程的FAISS，bm25加载该版本
-    except Exception as activation_error:
-        print(
-            f"索引版本激活失败：version_id={version_id}，"
-            f"异常类型={type(activation_error).__name__}"
-        )
-        try:
-            #活动指针仍指向旧版时，把当前进程的FAISS，BM25恢复到旧版
-            restore_active_index()
-        except Exception as restore_error:
-            print(
-                f"索引激活失败，恢复旧索引也失败："
-                f"{type(restore_error).__name__}"
-            )
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    "教材数据已提交，但索引激活和旧索引恢复均失败；"
-                    f"请重启服务并检查索引版本，待激活版本：{version_id}"
-                ),
-            ) from restore_error
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "教材数据已提交，但新索引激活失败，旧索引已恢复；"
-                f"不要重复上传，待激活版本：{version_id}"
-            )
-        ) from activation_error
-    print(f"检索索引已保存为新版本：{version_id}")
+    background_tasks.add_task(
+        run_ingestion_job,
+        job_id,
+        user_id,
+    )
 
     return {
-        "message": "PDF 上传并处理成功",
-        "data": result
+        "message": "PDF 已接收，正在后台处理。",
+        "job_id": job_id,
+        "status": "pending",
+        "stage": "queued",
+    }
+@router.get("/jobs/{job_id}")
+async def get_upload_job_status(
+    job_id: str,
+    user_id: int = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    job = await get_ingestion_job_for_user(
+        db=db,
+        job_id=job_id,
+        user_id=user_id,
+    )
+
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail="任务不存在",
+        )
+
+    return {
+        "job_id": job.job_id,
+        "filename": job.filename,
+        "status": job.status.value,
+        "stage": job.stage,
+        "document_id": job.document_id,
+        "total_pages": job.total_pages,
+        "total_chunks": job.total_chunks,
+        "ocr_pages": job.ocr_pages,
+        "visual_pages": job.visual_pages,
+        "error_message": job.error_message,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
     }
