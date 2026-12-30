@@ -5,6 +5,7 @@ import json
 from typing import Any, Dict, List
 
 from app.core.llm_client import client
+from app.core.answer_style import CLAUDE_STYLE_PROMPT
 
 
 async def synthesize_task_results(
@@ -37,7 +38,7 @@ async def synthesize_task_results(
                     "如果某项任务状态不是 succeeded，明确说明该部分未完成；"
                     "不要把失败任务说成成功。"
                     "删除重复内容，让答案连贯、清楚。"
-                ),
+                ) + "\n\n" + CLAUDE_STYLE_PROMPT,
             },
             {
                 "role": "user",

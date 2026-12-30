@@ -16,12 +16,13 @@ from app.core.llm_client import (
     iter_llm_stream_with_timeout,
     LLM_RESPONSE_TIMEOUT_SECONDS,
 )
+from app.core.answer_style import CLAUDE_STYLE_PROMPT
 logger = logging.getLogger(__name__)
 
 
 
 SYSTEM_PROMPT = """
-你是“小奕”，一个智能教学助手。
+你是“Yilume”，一个智能教学助手。
 
 你可以使用以下工具：
 
@@ -120,6 +121,8 @@ SYSTEM_PROMPT = """
 “前面说的”
 等指代，请结合历史对话判断用户具体指的是什么。
 """
+
+SYSTEM_PROMPT += "\n\n" + CLAUDE_STYLE_PROMPT
 
 
 # Agent 流式执行（SSE 用）

@@ -2,24 +2,24 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1c1e23">
-<link rel="icon" type="image/svg+xml" href="/static/xiaoyi-icon.svg">
-<title>小奕 · 教材学习空间</title>
+<link rel="icon" type="image/svg+xml" href="/static/yilume-icon.svg">
+<title>Yilume · 私人订制教学智能体</title>
 <link rel="stylesheet" href="/static/xiaoyi-theme.css"></head>
 <body>
 <div class="app"><aside class="sidebar">
-  <div class="brand"><span class="brand-mark"><img src="/static/xiaoyi-icon.svg" alt=""></span><div><div class="brand-name">小奕学习空间</div><div class="brand-caption">按你的教材，学自己的方法</div></div></div>
+  <div class="brand"><span class="brand-mark"><img src="/static/yilume-icon.svg" alt=""></span><div><div class="brand-name">Yilume</div><div class="brand-caption">私人订制教学智能体</div></div></div>
   <nav class="nav"><button class="nav-button primary" id="newChat">＋　开启新对话</button><button class="nav-button" id="openLibrary">▤　我的教材 <span class="nav-count" id="docCount">0</span></button><button class="nav-button" id="sidebarUpload">↑　上传教材 PDF</button></nav>
   <div class="side-section-title">最近提问 <span id="historyCount"></span></div><div class="history" id="history"><div class="history-empty">登录后查看最近提问</div></div>
-  <div class="side-note"><div class="side-note-title">教材驱动的学习助手</div><div class="side-note-copy">结合你选择的教材回答。关键结论请回到原文核对。</div></div>
+  <div class="side-note"><div class="side-note-title">Yilume 教材学习空间</div><div class="side-note-copy">结合你选择的教材回答。关键结论请回到原文核对。</div></div>
   <div class="account"><div class="avatar" id="avatar">访</div><div class="account-info"><div class="account-name" id="accountName">访客</div><div class="account-state" id="accountState">登录以同步教材与对话</div></div><button class="account-action" id="accountAction">登录</button></div>
 </aside><main class="main">
-  <header class="topbar"><div class="mobile-brand"><span class="mobile-mark"><img src="/static/xiaoyi-icon.svg" alt=""></span>小奕学习空间</div><div class="breadcrumb"><strong>小奕</strong><span class="breadcrumb-dot"></span><span>教材学习助手</span></div><div class="top-actions"><button class="top-button" id="scopeButton">本轮教材 <span class="scope-badge" id="scopeCount">全部</span></button><button class="top-button strong" id="topUpload">＋ 上传教材</button><button class="top-button" id="profileOpen">账号</button></div></header>
+  <header class="topbar"><div class="mobile-brand"><span class="mobile-mark"><img src="/static/yilume-icon.svg" alt=""></span>Yilume</div><div class="breadcrumb"><img class="brand-mini" src="/static/yilume-illuminated.svg" alt=""><strong>Yilume</strong><span class="breadcrumb-dot"></span><span>私人订制教学智能体</span></div><div class="top-actions"><button class="top-button" id="scopeButton">本轮教材 <span class="scope-badge" id="scopeCount">全部</span></button><button class="top-button strong" id="topUpload">＋ 上传教材</button><button class="top-button" id="profileOpen">账号</button></div></header>
   <section class="content"><div class="welcome" id="welcome">
-    <img class="welcome-emblem" src="/static/xiaoyi-hero.svg" alt="" aria-hidden="true">
-    <div class="welcome-kicker">小奕 · 教材学习空间</div><h1>今天想从哪里开始？</h1>
+    <img class="welcome-emblem" src="/static/yilume-illuminated.svg" alt="" aria-hidden="true">
+    <div class="welcome-kicker">Yilume · 私人订制教学智能体</div><h1>今天想从哪里开始？</h1>
     <p class="welcome-sub">围绕你自己的教材，把概念、例题和解题步骤学清楚。</p>
     <div class="welcome-actions"><button class="welcome-upload" id="welcomeUpload">＋ 导入教材</button><span class="welcome-hint" id="welcomeHint">PDF · 单个文件不超过 20 MB</span></div>
-    <div class="composer-wrap"><form class="composer" id="askForm"><textarea id="question" rows="1" placeholder="问问小奕：教材里的概念、例题或章节……" aria-label="输入问题"></textarea><div class="composer-bottom"><div class="composer-tools"><button type="button" class="attach-button" id="attachBook" title="选择本轮问答使用的教材">＋ <span id="composerScopeText">全部教材</span></button><span class="key-hint">Enter 发送 · Shift + Enter 换行</span></div><button class="send" id="sendButton" aria-label="发送">↑</button></div></form><div class="disclaimer">回答会尽量依据所选教材生成；请核对重要结论与引用页码。</div></div>
+    <div class="composer-wrap"><form class="composer" id="askForm"><textarea id="question" rows="1" placeholder="问问 Yilume：教材里的概念、例题或章节……" aria-label="输入问题"></textarea><div class="composer-bottom"><div class="composer-tools"><button type="button" class="attach-button" id="attachBook" title="选择本轮问答使用的教材">＋ <span id="composerScopeText">全部教材</span></button><span class="key-hint">Enter 发送 · Shift + Enter 换行</span></div><button class="send" id="sendButton" aria-label="发送">↑</button></div></form><div class="disclaimer">回答会尽量依据所选教材生成；请核对重要结论与引用页码。</div></div>
     <div class="welcome-divider"></div><div class="suggestion-heading">你可以试着问</div><div class="prompt-grid">
       <button class="prompt-card" data-prompt="请根据我选择的教材解释一个知识点，并整理关键步骤。"><span class="prompt-symbol">↗</span><strong>解释一个知识点</strong><span>概念、条件与关键结论</span></button>
       <button class="prompt-card" data-prompt="请根据教材中的例题，按书里的解题思路逐步讲解。"><span class="prompt-symbol">↗</span><strong>跟着例题学习</strong><span>从题目条件推到解题步骤</span></button>
@@ -197,8 +197,8 @@ function addMessage(role,text){
   if(role==="assistant"){
     const heading=document.createElement("div"),mark=document.createElement("span"),answer=document.createElement("div");
     heading.className="message-head";mark.className="assistant-mark";
-    const logo=document.createElement("img");logo.src="/static/xiaoyi-icon.svg";logo.alt="";mark.append(logo);
-    heading.append(mark,document.createTextNode("小奕"));answer.className="answer";
+    const logo=document.createElement("img");logo.src="/static/yilume-icon.svg";logo.alt="";mark.append(logo);
+    heading.append(mark,document.createTextNode("Yilume"));answer.className="answer";
     answer.innerHTML=renderMarkdown(text);article.append(heading,answer);
   }else article.textContent=text;
   messages.append(article);return article;

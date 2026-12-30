@@ -321,3 +321,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+.brand-name, .breadcrumb strong {
+  color: #f0d5a1;
+  letter-spacing: .015em;
+}
+.brand-name { font-size: 19px; font-weight: 650; }
+.brand-mark { width: 40px; height: 40px; border-radius: 11px; }
+.breadcrumb .brand-mini { width: 37px; height: 30px; object-fit: contain; }
+.welcome-emblem {
+  width: min(300px, 72%);
+  margin: 0 auto 13px;
+  filter: drop-shadow(0 0 16px rgba(216, 182, 129, .12));
+}
+.welcome-kicker { color: #e1c18a; }
+.assistant-mark { border-radius: 7px; }
+@media (max-width: 700px) {
+  .welcome-emblem { width: min(240px, 70%); }
+}
