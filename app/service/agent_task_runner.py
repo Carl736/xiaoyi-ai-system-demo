@@ -4,7 +4,7 @@ import logging
 import time
 from typing import Any,Awaitable,Callable,Dict,List,Optional
 from app.db.database import AsyncSessionLocal
-
+from app.service.agent_roles import normalize_agent_role
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_SUBTASKS=3 #并发上限和worker类型：最多同时跑三道子任务
@@ -26,15 +26,23 @@ async def run_one_planned_task(
 )->Dict[str,Any]:
     """执行一个已经就绪的任务，并把前置任务结果交给他"""
     task_started = time.perf_counter()
+    agent_role=normalize_agent_role(task.get("agent_role"))
     semaphore_wait_ms = 0.0
     worker_ms = 0.0
     dependency_sections=[]
+    has_dependency_results = bool(task["depends_on"])
 
     for dependency_id in task["depends_on"]:
         dependency=task_by_id[dependency_id]
         dependency_result=dependency.get("result") or {}
         dependency_answer=dependency_result.get("answer" ,"")
 
+        if(
+            dependency["status"]!="succeeded"
+            or not isinstance(dependency_answer,str)
+            or not dependency_answer.strip()
+        ):
+            has_dependency_results=False
         dependency_sections.append(
             f"前置任务{dependency_id}:{dependency['question']}\n"
             f"前置任务结果：{dependency_answer}"
@@ -61,15 +69,20 @@ async def run_one_planned_task(
                         user_id=user_id,
                         db=task_db,
                         document_ids=document_ids,
+                        agent_role=agent_role,
+                        task_question=task["question"],
+                        has_dependency_results=has_dependency_results,
                     )
                 finally:
                     worker_ms = (time.perf_counter() - worker_started) * 1000
     finally:
         logger.info(
             "Agent 子任务耗时 user_id=%s task_id=%s "
-            "semaphore_wait_ms=%.1f worker_ms=%.1f total_ms=%.1f",
+            "agent_role=%s semaphore_wait_ms=%.1f "
+            "worker_ms=%.1f total_ms=%.1f",
             user_id,
             task["task_id"],
+            agent_role,
             semaphore_wait_ms,
             worker_ms,
             (time.perf_counter() - task_started) * 1000,

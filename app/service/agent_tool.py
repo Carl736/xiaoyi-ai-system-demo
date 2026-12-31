@@ -228,8 +228,10 @@ def is_page_only_lookup(question:str)->bool:
 def get_required_tool_names(
     question: str,
     document_ids: Optional[List[str]],
+    reuse_dependency_results: bool = False,#表示当前任务是否可以使用前置任务的结果
 ) -> List[str]:
     """根据问题和教材范围，列出本题必须调用的工具。"""
+
     required_tool_names = []
     normalized_question = re.sub(r"\s+", "", question.lower())
 
@@ -272,7 +274,11 @@ def get_required_tool_names(
     if page_only_lookup:
         required_tool_names.append("get_textbook_pages")
     elif document_ids and (not is_calculation or explicit_textbook_request):
-        required_tool_names.append("textbook_search")
+        if not (
+            reuse_dependency_results
+            and not explicit_textbook_request
+        ):
+            required_tool_names.append("textbook_search")
 
     if is_calculation:
         required_tool_names.append("calculator")
@@ -448,11 +454,13 @@ def validate_tool_call_batch(
     document_ids: Optional[List[str]],
     tool_calls: List[Dict[str, Any]],
     completed_tool_names: List[str],
+    reuse_dependency_results: bool = False,
 ) -> Dict[str, Any]:
     """校验一批工具调用的参数，并检查必调工具是否齐全。"""
     required_tool_names = get_required_tool_names(
         question=question,
         document_ids=document_ids,
+        reuse_dependency_results=reuse_dependency_results
     )
 
     prepared_calls = prepare_tool_call_batch(tool_calls)

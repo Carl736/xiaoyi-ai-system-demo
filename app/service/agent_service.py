@@ -8,6 +8,13 @@ from app.service.agent_tool import (
     execute_tool_call_batch,
     validate_tool_call_batch,
 )
+from app.service.agent_roles import get_agent_role_config
+
+from app.service.agent_role_runtime import (
+    resolve_agent_role,
+    get_role_tools,
+    mark_unavailable_tool_calls,
+)
 import asyncio
 from openai import APITimeoutError,APIError
 from app.service.memory_service import get_chat_history,get_user_memories,select_history_with_budget,summary_process,get_recent_summary,create_or_update_summary
@@ -135,6 +142,9 @@ async def run_agent_stream(
     document_ids: Optional[List[str]] = None,
     max_iteration: int = 5,
     temperature: float = 0.7,
+    agent_role:str="general",
+    task_question: Optional[str] = None,
+    has_dependency_results: bool = False,
 ):
     """
     Agent 流式执行：LLM 调用开 stream=True，token 级 yield。
@@ -164,11 +174,47 @@ async def run_agent_stream(
         db=db,
         limit=20 #防止长期记忆无限膨胀
     )
+    #确定当前任务的角色是 calculator、general还是等等
+    routing_question = task_question or question
+
+    effective_role = resolve_agent_role(
+        agent_role=agent_role,
+        question=routing_question,
+        document_ids=document_ids,
+        has_dependency_results=has_dependency_results,
+    )
+
+    reuse_dependency_results = (
+            effective_role == "explainer"
+            and has_dependency_results
+    )
+
+    logger.info(
+        "手写 Agent 角色选择 user_id=%s "
+        "requested_role=%s effective_role=%s",
+        user_id,
+        agent_role,
+        effective_role,
+    )
+
+    #找到角色对应配置：返回的是general：｛。。。。｝
+    role_config = get_agent_role_config(effective_role)
+    #返回当前角色能够调用的工具列表
+    role_tools = get_role_tools(effective_role)
+
+    role_prompt = (
+            SYSTEM_PROMPT
+            + "\n\n当前任务角色："
+            + role_config["description"]
+            + "\n"
+            + role_config["prompt"]
+            + "\n本轮仅使用提供给你的工具。"
+    )
 
     messages = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT,
+            "content": role_prompt,
         }
     ]
 
@@ -331,14 +377,21 @@ async def run_agent_stream(
         # 不用等整句生成完。await 拿到的是一个异步迭代器，
         # 后面的 async for 逐个取 token。
         #await 在这里是"挂起等 DeepSeek 接通直播"，拿到手的 stream 是一个异步迭代器——可以理解为"直播信号源"，后面用 async for 一段段取。
-        tool_choice = "auto"
+        tool_options = {}
+
+        #没工具的时候 tool_options是空字典，请求会省略工具参数
+        if role_tools:
+            tool_options = {
+                "tools": role_tools,
+                "tool_choice": "auto",
+            }
+
         stream_request = client.chat.completions.create(
             model="deepseek-chat",
             messages=messages,
-            tools=TOOLS,
-            tool_choice=tool_choice,
             temperature=temperature,
-            stream=True,#True的意思一个一个碎片返回
+            stream=True,
+            **tool_options,
         )
 
         # ---- 拼凑本轮的完整响应 ----
@@ -431,10 +484,11 @@ async def run_agent_stream(
 
         if not tool_calls_this_round:
             validation = validate_tool_call_batch(
-                question=question,
+                question=routing_question,
                 document_ids=document_ids,
                 tool_calls=[],
                 completed_tool_names=completed_tool_names,
+                reuse_dependency_results=reuse_dependency_results,
             )
             missing_tool_names = validation["missing_required_tool_names"]
 
@@ -466,10 +520,11 @@ async def run_agent_stream(
 
         try:
             batch_validation=validate_tool_call_batch(
-                question=question,
+                question=routing_question,
                 document_ids=document_ids,
                 tool_calls=tool_calls_this_round,
                 completed_tool_names=completed_tool_names,
+                reuse_dependency_results=reuse_dependency_results,
             )
         except ValueError as error:
             messages.append({
@@ -481,8 +536,13 @@ async def run_agent_stream(
             })
             continue
         #先保存已整理好的调用
-        prepared_calls=batch_validation["prepared_calls"]
-        missing_tool_names=batch_validation["missing_required_tool_names"]
+        prepared_calls = batch_validation["prepared_calls"]
+        missing_tool_names = batch_validation["missing_required_tool_names"]
+        #标记不属于当前角色的工具调用
+        mark_unavailable_tool_calls(
+            prepared_calls=prepared_calls,
+            agent_role=effective_role,
+        )
 
         logger.info(
             "Agent 工具批次 user_id=%s round=%d tool_count=%d tools=%s",
@@ -572,6 +632,9 @@ async def collect_agent_stream(
     document_ids: Optional[List[str]] = None,
     max_iteration: int = 5,
     temperature: float = 0.7,
+    agent_role:str = "general",
+    task_question: Optional[str] = None,
+    has_dependency_results: bool = False,
 ):
     """消费 run_agent_stream，返回最终 done 事件。"""
     result = None
@@ -583,6 +646,9 @@ async def collect_agent_stream(
         document_ids=document_ids,
         max_iteration=max_iteration,
         temperature=temperature,
+        agent_role=agent_role,
+        task_question=task_question,
+        has_dependency_results=has_dependency_results,
     ):
         if event.get("type") == "done":
             result = event

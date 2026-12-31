@@ -3,10 +3,12 @@
 import re
 import json
 from typing import Any,Dict,List,Optional,Set
-
 from app.core.llm_client import client
 from app.service.agent_tool import TOOLS,is_page_only_lookup
-
+from app.service.agent_roles import (
+    AGENT_ROLES,
+    normalize_agent_role,
+)
 MAX_PLANNED_TASK=10#一次最多接受十个规划任务，防止模型把计划拆的过大
 
 #从TOOLS中提取所有工具名，返回一个集合
@@ -44,6 +46,7 @@ def validate_task_plan(
         question = task.get("question")
         depends_on = task.get("depends_on", [])
         tool_hints = task.get("tool_hints", [])
+        agent_role = normalize_agent_role(task.get("agent_role"))
 
         if not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("子任务缺少有效的 task_id")
@@ -82,6 +85,7 @@ def validate_task_plan(
         task_by_id[task_id] = {
             "task_id": task_id,
             "question": question.strip(),
+            "agent_role":agent_role,
             "depends_on": depends_on,
             "tool_hints": tool_hints,
             "status": "pending",
@@ -149,6 +153,7 @@ async def plan_agent_tasks(
                 {
                     "task_id": "t1",
                     "question": question,
+                    "agent_role":"textbook_researcher",
                     "depends_on": [],
                     "tool_hints": ["get_textbook_pages"],
                 }
@@ -170,6 +175,12 @@ async def plan_agent_tasks(
                         "彼此独立的任务不要设置依赖；必须使用前一个任务结果的，"
                         "才填写 depends_on。不要拆成没有实际价值的碎片。"
                         "task_id 使用 t1、t2 这样的唯一字符串。"
+                        "为每个任务选择一个 agent_role。"
+                        "教材检索、核对原文和页码使用 textbook_researcher。"
+                        "精确数学计算使用 calculator。"
+                        "结合已有任务结果进行知识讲解使用 explainer。"
+                        "普通问候、闲聊及无法明确分类的问题使用 general。"
+                        "agent_role 必须从这四个角色中选择。"
                         "tool_hints 只能填写可用工具名称，也可以是空列表。"
                         "最多规划 10 个任务。只返回 JSON，不要带 Markdown。"
                         "每次必须返回至少一个任务。"
@@ -183,11 +194,13 @@ async def plan_agent_tasks(
                         "question": question,
                         "has_selected_textbooks": has_selected_textbooks,
                         "available_tools": available_tool_names,
+                        "available_agent_roles":list(AGENT_ROLES),
                         "required_format": {
                             "tasks": [
                                 {
                                     "task_id": "t1",
                                     "question": "这个子任务要解决的问题",
+                                    "agent_role":"general",
                                     "depends_on": [],
                                     "tool_hints": [],
                                 }

@@ -21,8 +21,13 @@ from app.core.llm_client import (
     LLM_RESPONSE_TIMEOUT_SECONDS,
 )
 from app.core.answer_style import CLAUDE_STYLE_PROMPT
+from app.service.agent_roles import get_agent_role_config
+from app.service.agent_role_runtime import (
+    resolve_agent_role,
+    get_role_tools,
+    mark_unavailable_tool_calls,
+)
 from app.service.agent_tool import (
-    TOOLS,
     execute_tool_call_batch,
     execute_tool_resilient,
     prepare_tool_call_batch,
@@ -150,6 +155,9 @@ class State(TypedDict):
     question:str
     user_id:int
     document_ids:list[str]|None
+    agent_role:str
+    task_question:str
+    reuse_dependency_results:bool
     max_iteration:int
     temperature:float
 
@@ -189,10 +197,19 @@ async def assemble_context(
         limit=20  # 防止长期记忆无限膨胀
     )
 
+    role_config = get_agent_role_config(state["agent_role"])
+    role_prompt = (
+        SYSTEM_PROMPT
+        + "\n\n当前任务角色："
+        + role_config["description"]
+        + "\n"
+        + role_config["prompt"]
+        + "\n本轮仅使用提供给你的工具。没有可用工具时，结合已有信息回答。"
+    )
     messages = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT,
+            "content": role_prompt,
         }
     ]
 
@@ -344,13 +361,17 @@ async def call_model(
     # 不用等整句生成完。await 拿到的是一个异步迭代器，
     # 后面的 async for 逐个取 token。
     # await 在这里是"挂起等 DeepSeek 接通直播"，拿到手的 stream 是一个异步迭代器——可以理解为"直播信号源"，后面用 async for 一段段取。
+    role_tools = get_role_tools(state["agent_role"])
+    tool_options = {}
+    if role_tools:
+        tool_options = {"tools": role_tools, "tool_choice": "auto"}
+
     stream_request = client.chat.completions.create(
         model="deepseek-chat",
         messages=state["messages"],
-        tools=TOOLS,
-        tool_choice="auto",
         temperature=state["temperature"],
         stream=True,  # True的意思一个一个碎片返回
+        **tool_options,
     )
 
     # ---- 拼凑本轮的完整响应 ----
@@ -447,10 +468,11 @@ async def call_model(
     # 在任何工具执行前，先校验本轮的整个调用批次。
     try:
         batch_validation = validate_tool_call_batch(
-            question=state["question"],
+            question=state.get("task_question", state["question"]),
             document_ids=state["document_ids"],
             tool_calls=tool_calls_this_round,
             completed_tool_names=state["completed_tool_names"],
+            reuse_dependency_results=state.get("reuse_dependency_results", False),
         )
     except ValueError as error:
         return {
@@ -551,6 +573,10 @@ async def execute_tools(
     my_stream_writer = get_stream_writer()
     tool_calls_this_round = state["pending_tool_calls"]
     prepared_calls = prepare_tool_call_batch(tool_calls_this_round)
+    mark_unavailable_tool_calls(
+        prepared_calls=prepared_calls,
+        agent_role=state["agent_role"],
+    )
 
     # 先把模型发出的整批调用消息记入对话，后面每个 call_id 都要有对应结果。
     messages.append({
@@ -737,11 +763,34 @@ async def run_graph_stream(
         user_id:int,
         db:AsyncSession,
         document_ids:list[str] | None=None,
+        agent_role:str="general",
+        task_question:str | None=None,
+        has_dependency_results:bool=False,
 ):
+    routing_question = task_question or question
+    effective_role = resolve_agent_role(
+        agent_role=agent_role,
+        question=routing_question,
+        document_ids=document_ids,
+        has_dependency_results=has_dependency_results,
+    )
+    reuse_dependency_results = (
+        effective_role == "explainer" and has_dependency_results
+    )
+    logger.info(
+        "LangGraph 角色选择 user_id=%s "
+        "requested_role=%s effective_role=%s",
+        user_id,
+        agent_role,
+        effective_role,
+    )
     initial_state:State={
         "question":question,
         "user_id":user_id,
         "document_ids":document_ids,
+        "agent_role":effective_role,
+        "task_question":routing_question,
+        "reuse_dependency_results":reuse_dependency_results,
         "max_iteration":5,
         "temperature":0.7,
         "messages":[],
