@@ -102,10 +102,25 @@ async def ask_question(
     # 先把复合请求拆成任务，再按依赖关系执行。
     #规划器生成的任务列表：穿进去的是用户的原始问题
     phase_started = time.perf_counter()
-    planned_tasks = await plan_agent_tasks(
-        question=question,
-        document_ids=document_ids,
-    )
+    try:
+        planned_tasks = await plan_agent_tasks(
+            question=question,
+            document_ids=document_ids,
+        )
+    except ValueError as error:
+        logger.warning(
+            "任务规划失败，使用单任务执行 error=%s",
+            error,
+        )
+
+        planned_tasks = [{
+            "task_id": "t1",
+            "question": question,
+            "depends_on": [],
+            "tool_hints": [],
+            "status": "pending",
+            "result": None,
+        }]
     planning_ms = (time.perf_counter() - phase_started) * 1000
 
     #调度器执行后的任务列表：拿到整份计划之后，并发执行已就绪的任务
