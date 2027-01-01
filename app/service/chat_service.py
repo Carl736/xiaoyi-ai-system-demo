@@ -5,6 +5,7 @@ from app.service.agent_task_synthesizer import synthesize_task_results
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.service.agent_task_planner import plan_agent_tasks
 from app.service.agent_task_runner import execute_task_plan
+from app.service.agent_user_context import AgentUserContext, prepare_agent_user_context
 from app.model.chat_history import ChatHistory
 from app.service.agent_service import collect_agent_stream
 from app.service.memory_service import extract_user_memories,create_user_memory
@@ -29,6 +30,7 @@ async def run_single_agent_task(
         agent_role:str="general",
         task_question:Optional[str]=None,
         has_dependency_results:bool=False,
+        user_context:AgentUserContext | None=None,
 )->dict:
     """执行一子任务，返回Agent的完整结果"""
     if not settings.settings.use_langgraph_agent:
@@ -40,6 +42,7 @@ async def run_single_agent_task(
             agent_role=agent_role,
             task_question=task_question,
             has_dependency_results=has_dependency_results,
+            user_context=user_context,
         )
     result=None#准备一个变量，等着保存LangGraph最后的done事件
 
@@ -51,6 +54,7 @@ async def run_single_agent_task(
         agent_role=agent_role,
         task_question=task_question,
         has_dependency_results=has_dependency_results,
+        user_context=user_context,
     ):
         if event.get("type")=="done":
             result=event
@@ -82,6 +86,7 @@ async def ask_question(
     total_started = time.perf_counter()
     cache_lookup_ms = 0.0
     planning_ms = 0.0
+    context_ms = 0.0
     execution_ms = 0.0
     synthesis_ms = 0.0
     memory_ms = 0.0
@@ -89,6 +94,7 @@ async def ask_question(
 
     # 可缓存问题先查 Redis。命中就直接返回，API 层仍会照常保存聊天记录。
     cache_key = None
+    #判断当前问题是否适合缓存
     if is_question_cacheable(question):
         cache_key = build_answer_cache_key(
             question=question,
@@ -112,6 +118,8 @@ async def ask_question(
     #规划器生成的任务列表：穿进去的是用户的原始问题
     phase_started = time.perf_counter()
     try:
+        #进入多Agent的第一步
+        #里面装的是一整个任务列表
         planned_tasks = await plan_agent_tasks(
             question=question,
             document_ids=document_ids,
@@ -132,6 +140,10 @@ async def ask_question(
         }]
     planning_ms = (time.perf_counter() - phase_started) * 1000
 
+    phase_started = time.perf_counter()
+    user_context = await prepare_agent_user_context(user_id=user_id, db=db)
+    context_ms = (time.perf_counter() - phase_started) * 1000
+
     #调度器执行后的任务列表：拿到整份计划之后，并发执行已就绪的任务
     phase_started = time.perf_counter()
     task_results = await execute_task_plan(
@@ -139,6 +151,7 @@ async def ask_question(
         user_id=user_id,
         document_ids=document_ids,
         worker=run_single_agent_task,
+        user_context=user_context,
     )
     execution_ms = (time.perf_counter() - phase_started) * 1000
 
@@ -210,12 +223,13 @@ async def ask_question(
 
     logger.info(
         "Chat Service 阶段耗时 user_id=%s cache_hit=false "
-        "cache_lookup_ms=%.1f planning_ms=%.1f execution_ms=%.1f "
+        "cache_lookup_ms=%.1f planning_ms=%.1f context_ms=%.1f execution_ms=%.1f "
         "synthesis_ms=%.1f memory_ms=%.1f cache_write_ms=%.1f "
         "total_ms=%.1f task_count=%s truncated=%s answer_chars=%s",
         user_id,
         cache_lookup_ms,
         planning_ms,
+        context_ms,
         execution_ms,
         synthesis_ms,
         memory_ms,

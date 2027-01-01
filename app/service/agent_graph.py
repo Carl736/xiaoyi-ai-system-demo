@@ -33,7 +33,11 @@ from app.service.agent_tool import (
     prepare_tool_call_batch,
     validate_tool_call_batch,
 )
-from app.service.memory_service import get_chat_history,get_user_memories,select_history_with_budget,summary_process,get_recent_summary,create_or_update_summary
+from app.service.agent_user_context import (
+    AgentUserContext,
+    build_agent_messages,
+    prepare_agent_user_context,
+)
 import logging
 from langgraph.graph import StateGraph,START,END
 from langgraph.config import get_stream_writer
@@ -158,6 +162,7 @@ class State(TypedDict):
     agent_role:str
     task_question:str
     reuse_dependency_results:bool
+    user_context:AgentUserContext | None
     max_iteration:int
     temperature:float
 
@@ -178,24 +183,17 @@ class State(TypedDict):
 
 #上下文准备节点
 async def assemble_context(
-        state:State,
-        config:RunnableConfig,
+    state: State,
+    config: RunnableConfig,
 ):
     context_started = time.perf_counter()
-    # ---- 获取历史并拼接 messages ----
-    # （重复代码的权衡：抽成公共函数是大重构，先接受重复，
-    #  注释标明，未来可抽成 _build_messages()。）
-    db=config["configurable"]["db"]
-    history = await get_chat_history(
-        user_id=state["user_id"],
-        db=db,
-        limit=6,
-    )
-    memories = await get_user_memories(
-        user_id=state["user_id"],
-        db=db,
-        limit=20  # 防止长期记忆无限膨胀
-    )
+    user_context = state.get("user_context")
+    if user_context is None:
+        db = config["configurable"]["db"]
+        user_context = await prepare_agent_user_context(
+            user_id=state["user_id"],
+            db=db,
+        )
 
     role_config = get_agent_role_config(state["agent_role"])
     role_prompt = (
@@ -206,148 +204,18 @@ async def assemble_context(
         + role_config["prompt"]
         + "\n本轮仅使用提供给你的工具。没有可用工具时，结合已有信息回答。"
     )
-    messages = [
-        {
-            "role": "system",
-            "content": role_prompt,
-        }
-    ]
+    messages = build_agent_messages(user_context, role_prompt, state["question"])
 
-    # 将长期记忆拼入上下文
-    if memories:
-        memory_text = "\n".join(
-            memory.content
-            for memory in memories
-        )
-        logger.debug(
-            "已加载用户长期记忆 user_id=%s memory_count=%d",
-            state["user_id"],
-            len(memories),
-        )
-        messages.append(
-            {
-                "role": "system",
-                "content": (
-                        "以下是关于当前用户的长期记忆：\n"
-                        + memory_text
-                ),
-            }
-        )
-
-    cut_history, save_history = select_history_with_budget(history=history)
-    summary_record = None
-    summary_read_failed = False
-    try:
-        async with db.begin_nested():
-            summary_record = await get_recent_summary(user_id=state["user_id"], db=db)
-    except Exception:
-        summary_read_failed = True
-        summary_record = None
-        logger.warning(
-            "读取摘要失败 user_id=%s",
-            state["user_id"],
-            exc_info=True
-        )
-
-    previous_summary = None
-    covered_id = None
-    cut_sum = []
-    if summary_record is None:
-        for cut_his in cut_history:
-            cut_sum.append(cut_his)
-
-    elif summary_record is not None:
-        previous_summary = summary_record.content  # 取出旧摘要
-        covered_id = summary_record.covered_through_chat_id  # 取出覆盖id
-
-        for cut_his in cut_history:
-            if summary_record.covered_through_chat_id is None or cut_his.id > covered_id:
-                cut_sum.append(cut_his)
-
-    if cut_sum and not summary_read_failed:
-        # 该条件防止程序误把“读取摘要失败（见164行）”当做“用户还没摘要”
-        logger.info(
-            "开始生成短期摘要user_id=%s dropped_rounds=%d",
-            state["user_id"],
-            len(cut_sum),
-        )
-        try:
-            result = await summary_process(previous_summary, cut_sum)
-
-            async with db.begin_nested():
-                # 在当期那数据库事务里开一个保存点（savepoint），给这次事务写入设一个局部回滚点
-                # 如果失败except接住异常，result改为pre。。。程序同样记录warning并记录旧摘要
-                await create_or_update_summary(
-                    user_id=state["user_id"],
-                    content=result,
-                    covered_through_chat_id=max(cut.id for cut in cut_sum),
-                    db=db
-                )
-        except Exception:
-            logger.warning(
-                "短期摘要失败，回退到旧摘要或纯截断 user_id=%s",
-                state["user_id"],
-                exc_info=True,  # 把异常类型，错误信息和traceback一起写进日志
-            )
-            result = previous_summary
-    else:
-        result = previous_summary
-
-    if result:
-        messages.append(
-            {
-                "role": "system",
-                "content": "以下是该用户的短期摘要\n" + result
-            }
-        )
-
-    if cut_history:
-        logger.info(
-            "短期历史触发预算截断 user_id=%s budget_estimated_chars=%d kept_rounds=%d dropped_rounds=%d",
-            state["user_id"],
-            3000,
-            len(save_history),
-            len(cut_history),
-        )
-    else:
-        logger.debug(
-            "短期历史未触发预算截断 user_id=%s kept_rounds=%d",
-            state["user_id"],
-            len(save_history),
-        )
-
-    for item in save_history:
-        messages.append(
-            {
-                "role": "user",
-                "content": item.question,
-            }
-        )
-        messages.append(
-            {
-                "role": "assistant",
-                "content": item.answer,
-            }
-        )
-
-    messages.append(
-        {
-            "role": "user",
-            "content": state["question"],
-        }
-    )
     logger.info(
         "LangGraph 上下文准备耗时 user_id=%s history_count=%s "
         "memory_count=%s prompt_messages=%s elapsed_ms=%.1f",
         state["user_id"],
-        len(history),
-        len(memories),
+        user_context.history_count,
+        len(user_context.long_term_memories),
         len(messages),
         (time.perf_counter() - context_started) * 1000,
     )
-    return {
-        "messages":messages
-    }
+    return {"messages": messages}
 
 #模型节点:完成一轮模型调用，不负责整个Agent循环
 #收集响应，把结果交回State
@@ -766,6 +634,7 @@ async def run_graph_stream(
         agent_role:str="general",
         task_question:str | None=None,
         has_dependency_results:bool=False,
+        user_context:AgentUserContext | None=None,
 ):
     routing_question = task_question or question
     effective_role = resolve_agent_role(
@@ -791,6 +660,7 @@ async def run_graph_stream(
         "agent_role":effective_role,
         "task_question":routing_question,
         "reuse_dependency_results":reuse_dependency_results,
+        "user_context":user_context,
         "max_iteration":5,
         "temperature":0.7,
         "messages":[],

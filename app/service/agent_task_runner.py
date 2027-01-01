@@ -5,6 +5,7 @@ import time
 from typing import Any,Awaitable,Callable,Dict,List,Optional
 from app.db.database import AsyncSessionLocal
 from app.service.agent_roles import normalize_agent_role
+from app.service.agent_user_context import AgentUserContext
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_SUBTASKS=3 #并发上限和worker类型：最多同时跑三道子任务
@@ -15,7 +16,7 @@ AgentTaskWorker=Callable[...,Awaitable[Dict[str,Any]]]
 
 
 
-
+#每个并发任务怎么真正运行Agent
 async def run_one_planned_task(
         task:Dict[str,Any],
         task_by_id:Dict[str,Dict[str,Any]],
@@ -23,30 +24,37 @@ async def run_one_planned_task(
         document_ids:Optional[List[str]],
         worker:AgentTaskWorker,
         semaphore:asyncio.Semaphore,
+        user_context:AgentUserContext | None=None,
 )->Dict[str,Any]:
     """执行一个已经就绪的任务，并把前置任务结果交给他"""
     task_started = time.perf_counter()
     agent_role=normalize_agent_role(task.get("agent_role"))
     semaphore_wait_ms = 0.0
     worker_ms = 0.0
+    #传前置结果：
     dependency_sections=[]
-    has_dependency_results = bool(task["depends_on"])
+    has_dependency_results = bool(task["depends_on"])#True：有前置结果
 
     for dependency_id in task["depends_on"]:
-        dependency=task_by_id[dependency_id]
-        dependency_result=dependency.get("result") or {}
-        dependency_answer=dependency_result.get("answer" ,"")
+        dependency=task_by_id[dependency_id]#得到tn的整个字典
+        dependency_result=dependency.get("result") or {}#得到t1执行结果
+        dependency_answer=dependency_result.get("answer" ,"")#得到t1执行结果里面的具体回答，即前置结果
 
         if(
             dependency["status"]!="succeeded"
             or not isinstance(dependency_answer,str)
             or not dependency_answer.strip()
         ):
-            has_dependency_results=False
+            has_dependency_results=False#出问题了就显示没有前置结果
         dependency_sections.append(
             f"前置任务{dependency_id}:{dependency['question']}\n"
             f"前置任务结果：{dependency_answer}"
         )
+        #循环后得到的数据结构
+        # dependency_sections = [
+        #     "前置任务t1:计算 23×17\n前置任务结果：23×17=391",
+        #     "前置任务t2:计算 128×36\n前置任务结果：128×36=4608"
+        # ]
 
     full_question=task["question"]
 
@@ -58,6 +66,7 @@ async def run_one_planned_task(
 
     semaphore_started = time.perf_counter()
     try:
+        #真正调用Worker
         async with semaphore:
             semaphore_wait_ms = (time.perf_counter() - semaphore_started) * 1000
             #AsyncSessionLocal 每次都会创建独立数据库会话
@@ -72,6 +81,7 @@ async def run_one_planned_task(
                         agent_role=agent_role,
                         task_question=task["question"],
                         has_dependency_results=has_dependency_results,
+                        user_context=user_context,
                     )
                 finally:
                     worker_ms = (time.perf_counter() - worker_started) * 1000
@@ -91,7 +101,8 @@ async def execute_task_plan(
         tasks:List[Dict[str,Any]],
         user_id:int,
         document_ids:Optional[List[str]],
-        worker:AgentTaskWorker
+        worker:AgentTaskWorker,
+        user_context:AgentUserContext | None=None,
 )->List[Dict[str,Any]]:
     """按依赖关系分批执行任务，并返回每项任务的状态和结果"""
 
@@ -107,9 +118,13 @@ async def execute_task_plan(
         task.setdefault("attempt_count",0)
         task.setdefault("last_result",None)
 
+    #创建并发限制
     semaphore=asyncio.Semaphore(MAX_PARALLEL_SUBTASKS)
 
-    #每轮找出还在等待的任务
+    #一直循环
+    #第一轮找哪些任务还没执行？那些任务已经就绪？执行一批
+    #第二轮更新状态，找新就绪的任务，再执行一批
+    #第三轮再检查状态，没有待执行的任务就退出
     while True:
         pending_tasks=[
             task
@@ -118,7 +133,8 @@ async def execute_task_plan(
         ]
 
         if not pending_tasks:
-            break
+            break#没有待执行任务了就直接退出
+
         #前置任务失败或者没完成时，下游任务不能安全执行
         for task in pending_tasks:
 
@@ -128,11 +144,13 @@ async def execute_task_plan(
                 if task_by_id[dependency_id]["status"] in {"failed", "incomplete", "blocked"}
             ]
 
+            #因为前置任务执行失败，当前任务就被阻塞
             if failed_dependencies:
                 task["status"]="blocked"
                 task["error"]=(
                     "前置任务失败或未完成：" +",".join(failed_dependencies)
                 )
+
         pending_tasks=[
             task
             for task in task_by_id.values()
@@ -141,6 +159,7 @@ async def execute_task_plan(
 
         if not pending_tasks:
             continue
+
         #当前任务的所有依赖全部成功才能被视为就绪任务
         ready_tasks=[
             task
@@ -161,6 +180,7 @@ async def execute_task_plan(
             task["attempt_count"]+=1
 
         #gather并发运行并收集各自结果
+        #gather支持异步并发，实际耗时受模型影响，工具执行和共享资源影响。
         outcomes=await asyncio.gather(
             *[
                 run_one_planned_task(
@@ -169,7 +189,8 @@ async def execute_task_plan(
                     user_id=user_id,
                     document_ids=document_ids,
                     worker=worker,
-                    semaphore=semaphore
+                    semaphore=semaphore,
+                    user_context=user_context,
                 )
                 for task in current_batch
             ],
