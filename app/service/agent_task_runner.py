@@ -6,6 +6,13 @@ from typing import Any,Awaitable,Callable,Dict,List,Optional
 from app.db.database import AsyncSessionLocal
 from app.service.agent_roles import normalize_agent_role
 from app.service.agent_user_context import AgentUserContext
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.model.agent_run import AgentRunStatus
+from app.service.agent_run_service import (
+    save_agent_task_snapshot,
+    update_agent_run_status,
+)
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL_SUBTASKS=3 #并发上限和worker类型：最多同时跑三道子任务
@@ -116,12 +123,14 @@ def classify_task_complexity(task:Dict[str,Any])->str:
 
     return "normal"
 async def execute_task_plan(
-        tasks:List[Dict[str,Any]],
-        user_id:int,
-        document_ids:Optional[List[str]],
-        worker:AgentTaskWorker,
-        user_context:AgentUserContext | None=None,
-)->List[Dict[str,Any]]:
+        tasks: List[Dict[str, Any]],
+        user_id: int,
+        document_ids: Optional[List[str]],
+        worker: AgentTaskWorker,
+        db: AsyncSession,
+        run_id: str,
+        user_context: AgentUserContext | None = None,
+) -> List[Dict[str, Any]]:
     """按依赖关系分批执行任务，并返回每项任务的状态和结果"""
 
     #建立任务索引
@@ -135,6 +144,13 @@ async def execute_task_plan(
     for task in task_by_id.values():
         task.setdefault("attempt_count",0)
         task.setdefault("last_result",None)
+
+    await update_agent_run_status(
+        db=db,
+        run_id=run_id,
+        user_id=user_id,
+        status=AgentRunStatus.RUNNING,
+    )
 
     #创建并发限制
     semaphore=asyncio.Semaphore(MAX_PARALLEL_SUBTASKS)
@@ -169,6 +185,12 @@ async def execute_task_plan(
                     "前置任务失败或未完成：" +",".join(failed_dependencies)
                 )
 
+                await save_agent_task_snapshot(
+                    db=db,
+                    run_id=run_id,
+                    task=task,
+                )
+
         pending_tasks=[
             task
             for task in task_by_id.values()
@@ -194,8 +216,14 @@ async def execute_task_plan(
         #一次最多启动三项：更多就绪任务会在下一批执行
         current_batch=ready_tasks[:MAX_PARALLEL_SUBTASKS]
         for task in current_batch:
-            task["status"]="running"
-            task["attempt_count"]+=1
+            task["status"] = "running"
+            task["attempt_count"] += 1
+
+            await save_agent_task_snapshot(
+                db=db,
+                run_id=run_id,
+                task=task,
+            )
 
         #gather并发运行并收集各自结果
         #gather支持异步并发，实际耗时受模型影响，工具执行和共享资源影响。
@@ -257,6 +285,11 @@ async def execute_task_plan(
                         attempt_count,
                         str(outcome)[:300],
                     )
+                await save_agent_task_snapshot(
+                    db=db,
+                    run_id=run_id,
+                    task=task,
+                )
                 #对当前for说：“这项已经按异常处理完了，继续处理本批下一项任务”
                 continue
             #结果不是异常，先存下正常返回值
@@ -299,6 +332,11 @@ async def execute_task_plan(
                 outcome.get("iterations_used", 0),
                 ",".join(outcome.get("tool_calls", [])),
                 len(outcome.get("answer", "")),
+            )
+            await save_agent_task_snapshot(
+                db=db,
+                run_id=run_id,
+                task=task,
             )
     return [
         task_by_id[task["task_id"]]

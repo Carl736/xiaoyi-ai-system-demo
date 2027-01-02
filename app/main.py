@@ -15,6 +15,8 @@ from app.vectorstore.index_registry import (
 from app.api import chat, user, pdf, document
 from app.config import settings
 from app.db.init_db import init_db
+from app.db.database import AsyncSessionLocal
+from app.service.agent_run_service import recover_interrupted_agent_runs
 from fastapi import FastAPI, Request
 import re
 import time
@@ -109,6 +111,15 @@ async def root():
 @app.on_event("startup")
 async def startup_event():
     await init_db()
+
+    async with AsyncSessionLocal() as db:
+        recovered_run_count = await recover_interrupted_agent_runs(db)
+
+    if recovered_run_count:
+        logger.warning(
+            "启动时发现并标记了中断的 Agent 运行 count=%s",
+            recovered_run_count,
+        )
 
     pointer = read_active_pointer()
 
