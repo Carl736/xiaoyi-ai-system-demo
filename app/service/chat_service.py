@@ -30,6 +30,7 @@ async def run_single_agent_task(
         agent_role:str="general",
         task_question:Optional[str]=None,
         has_dependency_results:bool=False,
+        complexity:Optional[str]=None,
         user_context:AgentUserContext | None=None,
 )->dict:
     """执行一子任务，返回Agent的完整结果"""
@@ -42,6 +43,7 @@ async def run_single_agent_task(
             agent_role=agent_role,
             task_question=task_question,
             has_dependency_results=has_dependency_results,
+            complexity=complexity,
             user_context=user_context,
         )
     result=None#准备一个变量，等着保存LangGraph最后的done事件
@@ -54,6 +56,7 @@ async def run_single_agent_task(
         agent_role=agent_role,
         task_question=task_question,
         has_dependency_results=has_dependency_results,
+        complexity=complexity,
         user_context=user_context,
     ):
         if event.get("type")=="done":

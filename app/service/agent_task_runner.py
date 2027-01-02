@@ -29,6 +29,7 @@ async def run_one_planned_task(
     """执行一个已经就绪的任务，并把前置任务结果交给他"""
     task_started = time.perf_counter()
     agent_role=normalize_agent_role(task.get("agent_role"))
+    complexity = classify_task_complexity(task)
     semaphore_wait_ms = 0.0
     worker_ms = 0.0
     #传前置结果：
@@ -82,6 +83,7 @@ async def run_one_planned_task(
                         task_question=task["question"],
                         has_dependency_results=has_dependency_results,
                         user_context=user_context,
+                        complexity=complexity,
                     )
                 finally:
                     worker_ms = (time.perf_counter() - worker_started) * 1000
@@ -97,6 +99,22 @@ async def run_one_planned_task(
             worker_ms,
             (time.perf_counter() - task_started) * 1000,
         )
+
+def classify_task_complexity(task:Dict[str,Any])->str:
+    """根据任务的角色、依赖和工具提示，判断任务复杂度"""
+    agent_role=normalize_agent_role(task.get("agent_role"))
+    dependencies=task.get("depends_on") or []
+    tool_hints=task.get("tool_hints") or []
+    if dependencies:
+        return "complex"
+
+    if agent_role == "calculator":
+        return "simple"
+
+    if len(set(tool_hints)) >= 2:
+        return "complex"
+
+    return "normal"
 async def execute_task_plan(
         tasks:List[Dict[str,Any]],
         user_id:int,

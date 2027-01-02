@@ -1,5 +1,8 @@
 from openai import AsyncOpenAI
-from app.config import settings
+from app.core.model_registry import (
+    DEFAULT_MODEL_ID,
+    get_model_config,
+)
 import asyncio
 import logging
 import time
@@ -8,12 +11,34 @@ from typing import Any,AsyncIterator,Awaitable
 logger = logging.getLogger(__name__)
 LLM_RESPONSE_TIMEOUT_SECONDS=120.0
 
-client = AsyncOpenAI(
-    api_key=settings.settings.deepseek_api_key,
-    base_url="https://api.deepseek.com/v1",
-    timeout=90.0,
-    max_retries=1,
-)
+
+_client_cache: dict[str, AsyncOpenAI] = {}
+
+def get_llm_client(
+    model_id: str = DEFAULT_MODEL_ID,
+) -> AsyncOpenAI:
+    """根据模型 ID 取得可复用的异步模型客户端。"""
+
+    cached_client = _client_cache.get(model_id)
+
+    if cached_client is not None:
+        return cached_client
+
+    model_config = get_model_config(model_id)
+
+    llm_client = AsyncOpenAI(
+        api_key=model_config.api_key,
+        base_url=model_config.base_url,
+        timeout=model_config.timeout_seconds,
+        max_retries=model_config.max_retries,
+    )
+
+    _client_cache[model_id] = llm_client
+    return llm_client
+
+
+# 保留旧变量名，让现有调用代码暂时继续使用默认模型客户端。
+client = get_llm_client(DEFAULT_MODEL_ID)
 
 async def iter_llm_stream_with_timeout(
     stream_request: Awaitable[Any],

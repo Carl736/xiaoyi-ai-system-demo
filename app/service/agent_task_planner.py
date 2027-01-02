@@ -1,9 +1,12 @@
 #任务规划器：让Agent在执行工具前先把用户的复合请求拆成有编号
 #有依赖关系的子任务
+#plan_agent_task:获取可用工具名称-》请求deepseek生成任务计划-》validate_task_paln->返回合法任务列表
 import re
 import json
 from typing import Any,Dict,List,Optional,Set
-from app.core.llm_client import client
+from app.core.llm_client import get_llm_client
+from app.core.model_registry import get_model_config
+from app.service.model_router import select_model_route
 from app.service.agent_tool import TOOLS,is_page_only_lookup
 from app.service.agent_roles import (
     AGENT_ROLES,
@@ -81,7 +84,7 @@ def validate_task_plan(
             raise ValueError(
                 f"子任务 {task_id} 包含项目中不存在的工具：{unknown_tools}"
             )
-
+        #以 t1，t2等task_id为键的完整任务字典
         task_by_id[task_id] = {
             "task_id": task_id,
             "question": question.strip(),
@@ -104,8 +107,8 @@ def validate_task_plan(
                 raise ValueError(f"子任务 {task_id} 不能依赖自己")
 
     # 第三遍：递归检查依赖关系有没有形成环。
-    visiting: Set[str] = set()
-    visited: Set[str] = set()
+    visiting: Set[str] = set()#当前正在检查的任务
+    visited: Set[str] = set()#已经检查完毕的任务
 
     def visit(current_task_id: str) -> None:
         if current_task_id in visiting:
@@ -125,7 +128,7 @@ def validate_task_plan(
     for task_id in task_by_id:
         visit(task_id)
 
-    return list(task_by_id.values())
+    return list(task_by_id.values())#把字典中的任务对象取出来，再转换成列表
 
 #请求模型生成计划
 #接收用户问题和可选教材范围，返回任务字典列表
@@ -142,11 +145,12 @@ async def plan_agent_tasks(
     normalized_question = re.sub(r"\s+", "", question.lower())
     explicit_pages = re.findall(r"第(\d+)页", normalized_question)
 
+
     is_multi_page_lookup = (
             len(set(explicit_pages)) > 1
             and is_page_only_lookup(question)
     )
-
+    #如果问题仅仅只要求查询页码
     if is_multi_page_lookup:
         return validate_task_plan({
             "tasks": [
@@ -159,8 +163,18 @@ async def plan_agent_tasks(
                 }
             ]
         })
-    response = await client.chat.completions.create(
-            model="deepseek-chat",
+    #在模型请求前取得路由结果
+    model_route = select_model_route(
+        agent_role="general",
+        complexity="normal",
+    )
+
+    model_config = get_model_config(model_route.model_id)
+    model_client = get_llm_client(model_route.model_id)
+
+    #对于普通复合问题的处理
+    response = await model_client.chat.completions.create(
+            model=model_config.model_name,
             temperature=0,
             response_format={"type": "json_object"},
             messages=[

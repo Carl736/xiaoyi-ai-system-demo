@@ -4,7 +4,9 @@
 import json
 from typing import Any, Dict, List
 
-from app.core.llm_client import client
+from app.core.llm_client import get_llm_client
+from app.core.model_registry import get_model_config
+from app.service.model_router import select_model_route
 from app.core.answer_style import CLAUDE_STYLE_PROMPT
 
 
@@ -25,8 +27,16 @@ async def synthesize_task_results(
             "answer": task_result.get("answer", ""),
         })
 
-    response = await client.chat.completions.create(
-        model="deepseek-chat",
+    model_route = select_model_route(
+        agent_role="explainer",
+        complexity="normal",
+    )
+
+    model_config = get_model_config(model_route.model_id)
+    model_client = get_llm_client(model_route.model_id)
+
+    response = await model_client.chat.completions.create(
+        model=model_config.model_name,
         temperature=0.2,
         messages=[
             {

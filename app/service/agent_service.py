@@ -23,10 +23,12 @@ from app.service.agent_user_context import (
     prepare_agent_user_context,
 )
 from app.core.llm_client import (
-    client,
+    get_llm_client,
     iter_llm_stream_with_timeout,
     LLM_RESPONSE_TIMEOUT_SECONDS,
 )
+from app.core.model_registry import get_model_config
+from app.service.model_router import select_model_route
 from app.core.answer_style import CLAUDE_STYLE_PROMPT
 logger = logging.getLogger(__name__)
 
@@ -149,6 +151,7 @@ async def run_agent_stream(
     agent_role:str="general",
     task_question: Optional[str] = None,
     has_dependency_results: bool = False,
+    complexity: Optional[str] = None,
     user_context: AgentUserContext | None = None,
 ):
     """
@@ -245,8 +248,28 @@ async def run_agent_stream(
                 "tool_choice": "auto",
             }
 
-        stream_request = client.chat.completions.create(
-            model="deepseek-chat",
+        model_route = select_model_route(
+            agent_role=effective_role,
+            complexity=complexity or (
+                "complex" if has_dependency_results else None
+            ),
+        )
+
+        model_config = get_model_config(model_route.model_id)
+        model_client = get_llm_client(model_route.model_id)
+
+        logger.info(
+            "Agent 模型路由 user_id=%s role=%s profile=%s "
+            "model_id=%s reason=%s",
+            user_id,
+            effective_role,
+            model_route.profile,
+            model_route.model_id,
+            model_route.reason,
+        )
+
+        stream_request = model_client.chat.completions.create(
+            model=model_config.model_name,
             messages=messages,
             temperature=temperature,
             stream=True,
@@ -494,6 +517,7 @@ async def collect_agent_stream(
     agent_role:str = "general",
     task_question: Optional[str] = None,
     has_dependency_results: bool = False,
+    complexity: Optional[str] = None,
     user_context: AgentUserContext | None = None,
 ):
     """消费 run_agent_stream，返回最终 done 事件。"""
@@ -509,6 +533,7 @@ async def collect_agent_stream(
         agent_role=agent_role,
         task_question=task_question,
         has_dependency_results=has_dependency_results,
+        complexity=complexity,
         user_context=user_context,
     ):
         if event.get("type") == "done":

@@ -16,11 +16,13 @@ import json
 import time
 from openai import APITimeoutError, APIError
 from app.core.llm_client import (
-    client,
+    get_llm_client,
     iter_llm_stream_with_timeout,
     LLM_RESPONSE_TIMEOUT_SECONDS,
 )
+from app.core.model_registry import get_model_config
 from app.core.answer_style import CLAUDE_STYLE_PROMPT
+from app.service.model_router import select_model_route
 from app.service.agent_roles import get_agent_role_config
 from app.service.agent_role_runtime import (
     resolve_agent_role,
@@ -162,6 +164,7 @@ class State(TypedDict):
     agent_role:str
     task_question:str
     reuse_dependency_results:bool
+    complexity:str | None
     user_context:AgentUserContext | None
     max_iteration:int
     temperature:float
@@ -234,8 +237,27 @@ async def call_model(
     if role_tools:
         tool_options = {"tools": role_tools, "tool_choice": "auto"}
 
-    stream_request = client.chat.completions.create(
-        model="deepseek-chat",
+    model_route = select_model_route(
+        agent_role=state["agent_role"],
+        complexity=state["complexity"] or (
+            "complex" if state["reuse_dependency_results"] else None
+        ),
+    )
+    model_config = get_model_config(model_route.model_id)
+    model_client = get_llm_client(model_route.model_id)
+
+    logger.info(
+        "LangGraph 模型路由 user_id=%s role=%s profile=%s "
+        "model_id=%s reason=%s",
+        state["user_id"],
+        state["agent_role"],
+        model_route.profile,
+        model_route.model_id,
+        model_route.reason,
+    )
+
+    stream_request = model_client.chat.completions.create(
+        model=model_config.model_name,
         messages=state["messages"],
         temperature=state["temperature"],
         stream=True,  # True的意思一个一个碎片返回
@@ -634,6 +656,7 @@ async def run_graph_stream(
         agent_role:str="general",
         task_question:str | None=None,
         has_dependency_results:bool=False,
+        complexity:str | None=None,
         user_context:AgentUserContext | None=None,
 ):
     routing_question = task_question or question
@@ -660,6 +683,7 @@ async def run_graph_stream(
         "agent_role":effective_role,
         "task_question":routing_question,
         "reuse_dependency_results":reuse_dependency_results,
+        "complexity":complexity,
         "user_context":user_context,
         "max_iteration":5,
         "temperature":0.7,
